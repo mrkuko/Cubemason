@@ -99,7 +99,7 @@ def build_house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, sty
     r = parts.roof(c, tx1, tz1, tx2, tz2, plate, axis, st)
 
     # chimney on a gable end, outside
-    chim_cells: set[tuple[int, int]] = set()
+    chim_side = None
     if chimney != "none":
         side = chimney if chimney != "auto" else ("east" if axis == "x" else "north")
         if side in ("east", "west") and axis == "z" or side in ("north", "south") and axis == "x":
@@ -109,10 +109,7 @@ def build_house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, sty
         dx, dz = DIRS[side]
         top = r["ridge_y"] + 2
         parts.chimney(c, mid[0] + dx, mid[1] + dz, side, 0, STOREY_HEIGHT, top, st)
-        chim_cells = {cells[j] for j in range(max(0, len(cells) // 2 - 1), min(len(cells), len(cells) // 2 + 2))}
         chim_side = side
-    else:
-        chim_side = None
 
     # door in the middle of the south side (+z), path to the front edge
     door_cells = wall_cells(x1, z1, x2, z2, "south")
