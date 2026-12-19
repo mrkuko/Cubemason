@@ -8,7 +8,8 @@ version = "0.1.0"
 description = "Building parts for Minecraft structures (storeys, roofs, windows, doors, chimneys) as MCP tools, on top of minecraft-structure-mcp"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["minecraft-structure-mcp>=0.5"]
+# Upper bound: studio.py and server.py use internals of minecraft-structure-mcp (see README, Compatibility note).
+dependencies = ["minecraft-structure-mcp>=0.5,<0.6"]
 keywords = ["minecraft", "mcp", "structure", "nbt", "procedural"]
 classifiers = [
     "Programming Language :: Python :: 3",

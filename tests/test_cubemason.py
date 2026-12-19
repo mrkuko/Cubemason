@@ -66,3 +66,22 @@ def test_mcp_server_lists_everything():
     mcp = make_server()
     names = {t.name for t in asyncio.run(mcp.list_tools())}
     assert {"house", "roof", "window", "render", "save_structure", "fill"} <= names
+
+
+def test_tool_schemas_follow_the_registries():
+    from mcstructure_mcp.structure import DATA_VERSIONS
+    tool = {t.name: t for t in asyncio.run(make_server().list_tools())}["house"]
+    props = tool.input_schema["properties"]
+    assert props["style"]["enum"] == list(STYLES)
+    assert props["minecraft_version"]["enum"] == list(DATA_VERSIONS)
+
+
+def test_unknown_minecraft_version_is_refused():
+    with pytest.raises(ValueError, match="Unknown Minecraft version"):
+        build_house("t", minecraft_version="1.2.5")
+
+
+def test_house_reports_replacing_a_structure():
+    tools.house("again", 7, 7, 1)
+    info = json.loads(tools.house("again", 7, 7, 1))
+    assert any("replaced" in n for n in info["notes"])

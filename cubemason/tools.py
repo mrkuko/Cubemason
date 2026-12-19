@@ -1,12 +1,14 @@
 """Cubemason's tools: the building parts as functions an AI assistant can call by name. They work on the same
 open structures as minecraft-structure-mcp's tools (new_structure, render, save_structure...), so both sets
-can be mixed in one build. Each call can be undone with the base `undo`."""
+can be mixed in one build. Each part call can be undone with the base `undo`; `house` starts a new structure
+and cannot be undone."""
 from __future__ import annotations
 
 import json
 from typing import Literal
 
 from mcstructure_mcp import server as base
+from mcstructure_mcp.structure import DATA_VERSIONS
 
 from . import parts
 from .core import Canvas
@@ -14,7 +16,9 @@ from .house import build_house
 from .styles import STYLES, get_style
 
 Side = Literal["north", "east", "south", "west"]
-StyleName = Literal["spruce", "oak", "dark_oak", "stone"]
+# Built from the registries so a style or version added there shows up in the tool schemas.
+StyleName = Literal[tuple(STYLES)]  # type: ignore[valid-type]
+McVersion = Literal[tuple(DATA_VERSIONS)]  # type: ignore[valid-type]
 
 
 def _canvas(name: str, seed: int) -> Canvas:
@@ -31,9 +35,9 @@ def list_styles() -> str:
 def house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, style: StyleName = "spruce",
           ridge: Literal["auto", "x", "z"] = "auto", jetty: bool = True,
           chimney: Literal["auto", "north", "east", "south", "west", "none"] = "auto", seed: int = 0,
-          minecraft_version: str = "26.3") -> str:
-    """Build a complete medieval house in one call, as a new structure `name` (replaces one of that name):
-    stone foundation and ground floor, timber-framed upper floors, gable roof with trim and ridge, windows with
+          minecraft_version: McVersion = "26.3") -> str:
+    """Build a complete medieval house in one call, as a new structure `name` (an open structure of that
+    name is replaced and cannot be brought back with undo: use a new name to keep it): stone foundation and ground floor, timber-framed upper floors, gable roof with trim and ridge, windows with
     shutters and sills, a framed front door with a hood, lantern and path, an outside chimney, furniture and
     ladders. width = x size of the ground floor walls (the front, with the door, faces south), depth = z,
     each 5-15. storeys 1-3. ridge: the direction the roof ridge runs ("auto" = along the longer side; "z" with
@@ -42,6 +46,8 @@ def house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, style: St
     Returns where everything went (walls, floor heights, door, windows, ridge), for changes afterwards."""
     width, depth = max(5, min(15, width)), max(5, min(15, depth))
     s, info = build_house(name, width, depth, storeys, style, ridge, jetty, chimney, seed, minecraft_version)
+    if name in base.STRUCTURES:
+        info["notes"].append(f"replaced the previous structure '{name}' (not undoable)")
     base.STRUCTURES[name] = s
     return json.dumps(info)
 

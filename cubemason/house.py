@@ -46,6 +46,8 @@ def build_house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, sty
     overhang the ground floor by one block on the long sides. chimney "auto" (an outside chimney on one
     gable end), "east"/"west"/"north"/"south", or "none"."""
     st = get_style(style)
+    if minecraft_version not in DATA_VERSIONS:
+        raise ValueError(f"Unknown Minecraft version {minecraft_version!r}. Known: {', '.join(DATA_VERSIONS)}")
     storeys = max(1, min(3, storeys))
     width, depth = max(5, width), max(5, depth)
     axis = ("x" if width >= depth else "z") if ridge == "auto" else ridge
@@ -67,7 +69,7 @@ def build_house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, sty
     plate = storeys * STOREY_HEIGHT
     ridge_y = plate + (across - 1) // 2
     size = (x2 + m + 1, ridge_y + 5, z2 + m + front + 1)
-    s = Structure(size, DATA_VERSIONS.get(minecraft_version, DATA_VERSIONS["26.3"]))
+    s = Structure(size, DATA_VERSIONS[minecraft_version])
     c = Canvas(s, seed)
 
     # foundation and storeys
