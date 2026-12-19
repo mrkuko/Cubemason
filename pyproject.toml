@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cubemason"
+version = "0.1.0"
+description = "Building parts for Minecraft structures (storeys, roofs, windows, doors, chimneys) as MCP tools, on top of minecraft-structure-mcp"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["minecraft-structure-mcp>=0.5"]
+keywords = ["minecraft", "mcp", "structure", "nbt", "procedural"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Topic :: Games/Entertainment",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+cubemason = "cubemason.server:main"
+cubemason-studio = "cubemason.studio:main"
+
+[tool.setuptools]
+packages = ["cubemason"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

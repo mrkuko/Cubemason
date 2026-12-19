@@ -1,0 +1,127 @@
+"""Cubemason's tools: the building parts as functions an AI assistant can call by name. They work on the same
+open structures as minecraft-structure-mcp's tools (new_structure, render, save_structure...), so both sets
+can be mixed in one build. Each call can be undone with the base `undo`."""
+from __future__ import annotations
+
+import json
+from typing import Literal
+
+from mcstructure_mcp import server as base
+
+from . import parts
+from .core import Canvas
+from .house import build_house
+from .styles import STYLES, get_style
+
+Side = Literal["north", "east", "south", "west"]
+StyleName = Literal["spruce", "oak", "dark_oak", "stone"]
+
+
+def _canvas(name: str, seed: int) -> Canvas:
+    s = base.get(name)
+    s.snapshot()
+    return Canvas(s, seed)
+
+
+def list_styles() -> str:
+    """The building styles (sets of blocks) every Cubemason part accepts, with what they look like."""
+    return "\n".join(f"{n}: {s.description}" for n, s in STYLES.items())
+
+
+def house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, style: StyleName = "spruce",
+          ridge: Literal["auto", "x", "z"] = "auto", jetty: bool = True,
+          chimney: Literal["auto", "north", "east", "south", "west", "none"] = "auto", seed: int = 0,
+          minecraft_version: str = "26.3") -> str:
+    """Build a complete medieval house in one call, as a new structure `name` (replaces one of that name):
+    stone foundation and ground floor, timber-framed upper floors, gable roof with trim and ridge, windows with
+    shutters and sills, a framed front door with a hood, lantern and path, an outside chimney, furniture and
+    ladders. width = x size of the ground floor walls (the front, with the door, faces south), depth = z,
+    each 5-15. storeys 1-3. ridge: the direction the roof ridge runs ("auto" = along the longer side; "z" with
+    a narrow house turns the gable to the street). jetty: upper floors overhang by one block on the long
+    sides. chimney: which wall it stands against ("auto" = a gable end). seed: varies the block mixes.
+    Returns where everything went (walls, floor heights, door, windows, ridge), for changes afterwards."""
+    width, depth = max(5, min(15, width)), max(5, min(15, depth))
+    s, info = build_house(name, width, depth, storeys, style, ridge, jetty, chimney, seed, minecraft_version)
+    base.STRUCTURES[name] = s
+    return json.dumps(info)
+
+
+def foundation(name: str, x1: int, z1: int, x2: int, z2: int, y: int = 0, style: StyleName = "spruce",
+               seed: int = 0) -> str:
+    """A stone plinth under walls x1..x2 / z1..z2 at height y (flush with the walls), floor planks inside."""
+    c = _canvas(name, seed)
+    parts.foundation(c, x1, z1, x2, z2, y, get_style(style))
+    return f"Foundation: {c.placed} blocks."
+
+
+def storey(name: str, x1: int, z1: int, x2: int, z2: int, floor_y: int, height: int = 4,
+           kind: Literal["timber", "stone"] = "timber", style: StyleName = "spruce", spacing: int = 4,
+           own_floor: bool = True, seed: int = 0) -> str:
+    """One storey with box x1..x2 / z1..z2 (the outside of its walls) standing on floor_y: walls from
+    floor_y+1 to floor_y+height-1, and at floor_y+height a top ring (beams round the edge, planks inside:
+    the ceiling and the next floor). kind "timber": posts every `spacing` blocks with the style's infill;
+    "stone": stone walls with timber corner posts. own_floor: also lay its floor at floor_y (beams and planks;
+    use False on a foundation). For an overhang, make an upper storey's box one bigger on that side and add
+    corbels under it with set_blocks if wanted. The room inside is cleared to air."""
+    c = _canvas(name, seed)
+    info = parts.storey(c, x1, z1, x2, z2, floor_y, height, get_style(style), kind, spacing, own_floor)
+    return f"Storey: walls y {info['walls'][0]}-{info['walls'][1]}, top ring y {info['top']}. " \
+           f"Posts: " + json.dumps({k: v for k, v in info["posts"].items()})
+
+
+def roof(name: str, x1: int, z1: int, x2: int, z2: int, y: int, ridge_axis: Literal["x", "z"],
+         style: StyleName = "spruce", overhang: int = 1, gable_overhang: int = 1, seed: int = 0) -> str:
+    """A finished gable roof over walls x1..x2 / z1..z2 (the outside of the top storey), starting at y = the
+    height of those walls' top ring: 45 degree stairs, eaves `overhang` out, ends `gable_overhang` out with a
+    darker doubled verge, a ridge beam with a cap, and the gable triangles filled (centre post, attic
+    windows). Use an odd number of blocks across the slope for a clean ridge."""
+    c = _canvas(name, seed)
+    r = parts.roof(c, x1, z1, x2, z2, y, ridge_axis, get_style(style), overhang, gable_overhang)
+    return f"Roof: ridge at y {r['ridge_y']}, {c.placed} blocks."
+
+
+def window(name: str, x: int, y: int, z: int, outward: Side, style: StyleName = "spruce", width: int = 1,
+           height: int = 2, shutters: bool = True, sill: bool = True) -> str:
+    """A window in a wall: (x, y, z) = the lower-left glass block as seen from outside, in the wall itself;
+    outward = the side the wall faces. Glass panes `width` wide and `height` tall, open shutters flat
+    against the wall on both sides (they need the blocks just outside, left and right), a sill under it."""
+    c = _canvas(name, 0)
+    parts.window(c, x, y, z, outward, get_style(style), width, height, shutters, sill)
+    return f"Window: {c.placed} blocks."
+
+
+def door(name: str, x: int, y: int, z: int, outward: Side, style: StyleName = "spruce", frame: bool = True,
+         hood: bool = True, lantern: bool = True, path: int = 3) -> str:
+    """A front door in a wall at (x, y, z) (y = its lower half, the floor's walk level), opening inwards:
+    log frame round it, a little stair hood over it outside with a hanging lantern, and `path` blocks of
+    path leading away from it at y-1."""
+    c = _canvas(name, 0)
+    parts.door(c, x, y, z, outward, get_style(style), frame, hood, lantern, path)
+    return f"Door: {c.placed} blocks."
+
+
+def chimney(name: str, x: int, z: int, outward: Side, top_y: int, shoulder_y: int = 4, y0: int = 0,
+            style: StyleName = "spruce", seed: int = 0) -> str:
+    """An outside chimney against a wall: (x, z) = the cell just outside the wall where the stack rises,
+    outward = the side of the house it stands on. 3 wide from y0 to shoulder_y, stepping in with stairs,
+    then 1 wide up to top_y (2 above the roof ridge looks right) with a smoking campfire on top. It replaces
+    any roof blocks it passes through."""
+    c = _canvas(name, seed)
+    parts.chimney(c, x, z, outward, y0, shoulder_y, top_y, get_style(style))
+    return f"Chimney: {c.placed} blocks."
+
+
+def furnish(name: str, x1: int, z1: int, x2: int, z2: int, floor_y: int,
+            room: Literal["living", "bedroom"] = "living", style: StyleName = "spruce", seed: int = 0) -> str:
+    """Furniture along the walls of a room: x1..x2 / z1..z2 = the free space inside, floor at floor_y.
+    living: furnace, workbench, barrels, a table with chairs; bedroom: bed, chest, bookshelf. A lantern hangs
+    from the middle. Only empty positions are used, so walls and doors stay as they are."""
+    c = _canvas(name, seed)
+    got = parts.furnish(c, x1, z1, x2, z2, floor_y, get_style(style), room)
+    return "Furnished: " + (", ".join(got) or "nothing fitted")
+
+
+#: Every Cubemason tool, in the order an assistant should meet them.
+TOOLS = [house, list_styles, foundation, storey, roof, window, door, chimney, furnish]
+#: The ones that change blocks.
+MUTATING = {"house", "foundation", "storey", "roof", "window", "door", "chimney", "furnish"}
