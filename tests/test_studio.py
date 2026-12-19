@@ -6,6 +6,7 @@ import urllib.request
 
 import pytest
 from mcstructure_mcp import server as base
+from mcstructure_mcp.assets import find_client_jar
 
 from cubemason.studio import app
 
@@ -52,8 +53,79 @@ def test_build_panel_builds_a_house_without_ai(studio):
     assert state["structure"] == "panel_house_" and state["blocks"] > 500
     assert any(e["kind"] == "build" for e in state["events"])
     assert app.AGENT.context and "panel_house_" in app.AGENT.context
-    status, png = get(url + "/api/preview?view=se")
+
+
+@pytest.mark.skipif(find_client_jar() is None, reason="rendering needs a Minecraft client jar (set MC_CLIENT_JAR)")
+def test_preview_renders(studio):
+    url, _ = studio
+    post(url + "/api/build", {"name": "seen", "storeys": 1})
+    status, png = get(url + "/api/preview?view=nw&cut_y=3")
     assert status == 200 and png[:4] == b"\x89PNG"
+
+
+def test_preview_is_empty_before_anything_is_open(studio, monkeypatch):
+    url, _ = studio
+    monkeypatch.setattr(app.AGENT, "current", None)
+    status, body = get(url + "/api/preview?view=se")
+    assert status == 204 and body == b""
+
+
+class FakeChat:
+    """Stands in for the model: records what it was told and answers without calling any tool."""
+
+    def __init__(self, system):
+        self.system, self.user, self.effort = system, [], None
+
+    def add_user(self, text):
+        self.user.append(text)
+
+    def turn(self, specs):
+        from mcstructure_mcp.studio.llm import Reply
+        self.specs = specs
+        return Reply(text="ok", calls=[], stop="end", input_tokens=1, output_tokens=1)
+
+    def add_results(self, results):
+        pass
+
+
+def test_ai_gets_cubemason_instructions_tools_and_the_build_context(monkeypatch):
+    from cubemason.studio import agent as cm_agent
+    chats = []
+    monkeypatch.setattr(cm_agent, "make_chat", lambda cfg, system: chats.append(FakeChat(system)) or chats[-1])
+    a = cm_agent.CubemasonAgent()
+    a.context = "the open structure 'x' was built with house({})"
+    a.start("Move the chimney to the west side.", {"provider": "openai", "model": "local", "base_url": "u"})
+    a.thread.join(5)
+    chat = chats[0]
+    assert chat.system == cm_agent.SYSTEM and "call house AGAIN" in chat.system
+    assert chat.user[0].startswith("(Context: the open structure 'x'") and chat.user[0].endswith("west side.")
+    assert a.context is None                                    # told once, not on every message
+    names = [s["name"] for s in chat.specs]
+    assert names[0] == "house" and {"roof", "window", "render", "save_structure"} <= set(names)
+    a.start("Thanks.", {"provider": "openai", "model": "local", "base_url": "u"})
+    a.thread.join(5)
+    assert len(chats) == 1 and chat.user[1] == "Thanks."     # same conversation, no context again
+
+
+@pytest.mark.parametrize("body", [
+    {"kind": "street", "length": 9, "width": 5, "style": "cobble"},
+    {"kind": "junction", "exits": "esw", "radius": 7, "shape": "circle", "style": "quartz_copper"},
+    {"kind": "street_end", "feature": "lamp", "style": "cobble"},
+    {"kind": "lamp", "style": "quartz_copper"},
+    {"kind": "planter", "radius": 3, "style": "cobble"},
+])
+def test_build_panel_builds_street_pieces(studio, body):
+    url, _ = studio
+    r = post(url + "/api/build", dict(body, name="piece"))
+    assert r["ok"] and r["kind"] == body["kind"] and r["info"]["blocks"] > 0
+    assert "built with " + body["kind"] in app.AGENT.context
+
+
+def test_build_panel_refuses_an_unknown_kind(studio):
+    url, _ = studio
+    with pytest.raises(urllib.error.HTTPError) as e:
+        post(url + "/api/build", {"kind": "castle", "name": "x"})
+    assert e.value.code == 400
 
 
 def test_save_then_open(studio, tmp_path):
@@ -70,7 +142,8 @@ def test_save_then_open(studio, tmp_path):
 def test_styles_listed(studio):
     url, _ = studio
     styles = json.loads(get(url + "/api/styles")[1])
-    assert {s["name"] for s in styles} >= {"spruce", "oak", "dark_oak", "stone"}
+    assert {s["name"] for s in styles["house"]} >= {"spruce", "oak", "dark_oak", "stone"}
+    assert {s["name"] for s in styles["street"]} >= {"quartz_copper", "cobble"}
 
 
 def test_post_needs_the_token(studio):

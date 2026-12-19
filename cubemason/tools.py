@@ -10,14 +10,16 @@ from typing import Literal
 from mcstructure_mcp import server as base
 from mcstructure_mcp.structure import DATA_VERSIONS
 
-from . import parts
+from . import parts, streets
 from .core import Canvas
 from .house import build_house
-from .styles import STYLES, get_style
+from .styles import STREET_STYLES, STYLES, get_style
 
 Side = Literal["north", "east", "south", "west"]
-# Built from the registries so a style or version added there shows up in the tool schemas.
+# Built from the registries so a style or version added there (or loaded from CUBEMASON_STYLES) shows up in
+# the tool schemas.
 StyleName = Literal[tuple(STYLES)]  # type: ignore[valid-type]
+StreetStyleName = Literal[tuple(STREET_STYLES)]  # type: ignore[valid-type]
 McVersion = Literal[tuple(DATA_VERSIONS)]  # type: ignore[valid-type]
 
 
@@ -28,8 +30,10 @@ def _canvas(name: str, seed: int) -> Canvas:
 
 
 def list_styles() -> str:
-    """The building styles (sets of blocks) every Cubemason part accepts, with what they look like."""
-    return "\n".join(f"{n}: {s.description}" for n, s in STYLES.items())
+    """The styles every Cubemason part accepts, with what they look like: house styles (house and its parts)
+    and street styles (street, junction, street_end, lamp, planter)."""
+    return "\n".join(["House styles:"] + [f"  {n}: {s.description}" for n, s in STYLES.items()] +
+                     ["Street styles:"] + [f"  {n}: {s.description}" for n, s in STREET_STYLES.items()])
 
 
 def house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, style: StyleName = "spruce",
@@ -127,7 +131,59 @@ def furnish(name: str, x1: int, z1: int, x2: int, z2: int, floor_y: int,
     return "Furnished: " + (", ".join(got) or "nothing fitted")
 
 
+# ------------------------------------------------------------------ streets and street furniture
+def _new_piece(name: str, built) -> str:
+    s, info = built
+    info["name"] = name
+    info["blocks"] = len(s.blocks)
+    info["notes"] = [f"replaced the previous structure '{name}' (not undoable)"] if name in base.STRUCTURES else []
+    base.STRUCTURES[name] = s
+    return json.dumps(info)
+
+
+def street(name: str = "street", length: int = 15, width: int = 7, style: StreetStyleName = "quartz_copper",
+           seed: int = 0, minecraft_version: McVersion = "26.3") -> str:
+    """A finished straight street piece as a new structure, running north-south and open at both ends:
+    `width` wide (odd, 3-15; x), `length` long (3-32; z). Kerbs, channels with lights in pairs every few
+    blocks, paving, inlay dashes down the middle, as the street style has them (list_styles). The ground is
+    one layer at y=0, walked on at y=1. Returns its openings (side, middle cell, width) for joining pieces."""
+    return _new_piece(name, streets.build_street(name, length, width, style, minecraft_version, seed))
+
+
+def junction(name: str = "junction", exits: str = "nesw", radius: int = 9,
+             shape: Literal["hex", "circle", "square"] = "hex", width: int = 7,
+             style: StreetStyleName = "quartz_copper", seed: int = 0, minecraft_version: McVersion = "26.3") -> str:
+    """A finished plaza where streets meet, as a new structure: exits = the sides streets leave by, any 2-4 of
+    n, e, s, w ("nesw" a crossing, "esw" a T, "ns" a widening). shape of the plaza, radius 5-13 (the piece is
+    2*radius+3 square), width of the streets. Kerbed and lit like the streets, an inlaid outline inside, a
+    ring with a light at the centre. Returns its openings and centre."""
+    return _new_piece(name, streets.build_junction(name, exits, radius, shape, width, style, minecraft_version, seed))
+
+
+def street_end(name: str = "street_end", feature: Literal["planter", "lamp", "none"] = "planter", width: int = 7,
+               style: StreetStyleName = "quartz_copper", seed: int = 0, minecraft_version: McVersion = "26.3") -> str:
+    """A finished dead end as a new structure: the street comes in from the north and ends in a hexagonal
+    turning place with a raised planter, a lamp, or nothing in the middle. Returns its opening."""
+    return _new_piece(name, streets.build_street_end(name, feature, width, style, minecraft_version, seed))
+
+
+def lamp(name: str = "lamp", style: StreetStyleName = "quartz_copper", seed: int = 0,
+         minecraft_version: McVersion = "26.3") -> str:
+    """A street lamp as a small new structure (3 wide), to set beside a street: foot, shaft, a head with
+    lanterns hanging from arms either side, cap, as the street style has them."""
+    return _new_piece(name, streets.build_lamp(name, style, minecraft_version, seed))
+
+
+def planter(name: str = "planter", radius: float = 2.6, style: StreetStyleName = "quartz_copper", seed: int = 0,
+            minecraft_version: McVersion = "26.3") -> str:
+    """A raised hexagonal planter as a new structure: base, a two-course rim, soil, flowers and a plant in the
+    middle, as the street style has them. radius 2-5."""
+    return _new_piece(name, streets.build_planter(name, radius, style, minecraft_version, seed))
+
+
 #: Every Cubemason tool, in the order an assistant should meet them.
-TOOLS = [house, list_styles, foundation, storey, roof, window, door, chimney, furnish]
+TOOLS = [house, list_styles, foundation, storey, roof, window, door, chimney, furnish,
+         street, junction, street_end, lamp, planter]
 #: The ones that change blocks.
-MUTATING = {"house", "foundation", "storey", "roof", "window", "door", "chimney", "furnish"}
+MUTATING = {"house", "foundation", "storey", "roof", "window", "door", "chimney", "furnish",
+            "street", "junction", "street_end", "lamp", "planter"}

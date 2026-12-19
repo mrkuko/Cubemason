@@ -59,8 +59,9 @@ export MCSTRUCT_WORKSPACE=/path/to/structures   # where Save to project writes, 
 cubemason-studio                                # http://127.0.0.1:8790   (--port, --no-browser)
 ```
 
-- **Build tab, no AI:** name, size, storeys, style, roof direction, chimney, overhang, variant. *Build* makes
-  the house at once (a few milliseconds); *New variant* builds it again with another seed.
+- **Build tab, no AI:** pick what to build (a house, or a street, junction, dead end, lamp or planter) and
+  its options and style. *Build* makes it at once (a few milliseconds); *New variant* builds it again
+  with another seed.
 - **AI tab:** describe a building, or ask for changes to the one that is open, including one made in the
   Build tab (the AI is told how it was built). Requests can be short:
   `Build medieval_bakery: one storey, 9 x 7, oak style. Save it.` or `Move the chimney to the west side.`
@@ -120,7 +121,25 @@ python examples/preview.py OUT_DIR 9 7 2 dark_oak 3   # width depth storeys styl
 faces). A storey stands on `floor_y`; its walls occupy `floor_y+1 .. floor_y+3` and its beam ring is at
 `floor_y+4`.
 
+### Streets and street furniture
+
+Finished pieces made to be joined end to end, e.g. as the street pieces of a jigsaw village: the ground is
+one layer at y=0 (walked on at y=1), streets enter and leave in the middle of a piece's edges with no kerb
+across an opening, and every piece returns its openings (side, middle cell, width).
+
+| Tool | Piece |
+|---|---|
+| `street` | Straight street, odd width 3-15, length 3-32, running north-south: kerbs, channels with lights in pairs every few blocks, paving, inlay dashes down the middle. |
+| `junction` | Plaza where streets meet: 2-4 exits (`nesw` crossing, `esw` T, `ns` widening), shape `hex`, `circle` or `square`, radius 5-13. Kerbed and lit like the streets, an inlaid outline inside, a ring with a light at the centre. |
+| `street_end` | Dead end: the street ends in a hexagonal turning place with a raised planter, a lamp or nothing. |
+| `lamp` | Street lamp: foot, shaft, a head with lanterns hanging from arms either side, cap, top. |
+| `planter` | Raised hexagonal planter: base, two-course rim, soil, flowers, a plant in the middle. |
+
+`examples/preview_streets.py OUT_DIR [style]` renders all of them in one image.
+
 ## Styles
+
+House styles (`house` and its parts):
 
 | Style | Look |
 |---|---|
@@ -129,24 +148,53 @@ faces). A storey stands on `floor_y`; its walls occupy `floor_y+1 .. floor_y+3` 
 | `dark_oak` | Black-and-white Tudor |
 | `stone` | Stone ground floor, upper floors framed in spruce with stone infill, spruce roof |
 
-Styles are defined in [cubemason/styles.py](cubemason/styles.py). To add one, copy an existing entry and
-change its blocks.
+Street styles (`street`, `junction`, `street_end`, `lamp`, `planter`):
+
+| Style | Look |
+|---|---|
+| `quartz_copper` | Clean and modern: calcite kerbs, dark channels with sea lanterns in the ground, stone paving with copper inlays, white quartz lamps with copper heads |
+| `cobble` | Old town: stone-brick kerbs, cobbled paving, wooden lamp posts with hanging lanterns, wooden planters |
+
+### Your own styles
+
+A project can add styles without changing Cubemason: write them in a JSON file and point the
+`CUBEMASON_STYLES` environment variable at it (several files: separated like `PATH`), or call
+`cubemason.styles.load_styles(path)` from Python. They then appear everywhere: in the tools, in
+`list_styles`, and in Cubemason Studio's Build tab.
+
+```json
+{
+  "street_styles": {
+    "harbour": {"base": "cobble", "description": "harbour quay: dark planks, no planters",
+                "paving": "spruce_planks*3,dark_oak_planks*2", "channel": "stripped_spruce_log[axis=z]"}
+  },
+  "house_styles": {
+    "birch": {"base": "oak", "description": "pale birch frame", "log": "birch_log", "roof": "birch"}
+  }
+}
+```
+
+`base` is an existing style to start from; give only the blocks that differ. Every field is listed in
+[cubemason/styles.py](cubemason/styles.py) (`Style`, `StreetStyle`); a field set to `null` is left out
+(e.g. `"channel_light": null` for no lights in the ground).
 
 ## Project layout
 
 | Path | Contents |
 |---|---|
 | `cubemason/core.py` | Block placement and weighted mixes, directions, wall cells, post spacing |
-| `cubemason/styles.py` | Style definitions |
+| `cubemason/styles.py` | House and street styles; loading project styles from JSON |
 | `cubemason/parts.py` | Building parts |
 | `cubemason/house.py` | `build_house`: the parts assembled into a house |
+| `cubemason/geometry.py` | Hexagons, circles, lines, and each cell's distance from an area's edge |
+| `cubemason/streets.py` | Streets, junctions, dead ends, lamps and planters |
 | `cubemason/tools.py` | The parts exposed as tools |
 | `cubemason/server.py` | MCP server: base tools plus parts |
 | `cubemason/studio/app.py` | Cubemason Studio: web server, Build panel, save / open |
 | `cubemason/studio/agent.py` | The AI's instructions and tools in Studio |
 | `cubemason/studio/static/index.html` | The page |
-| `examples/preview.py` | Preview renders |
-| `tests/` | Builds every style and size; checks the door, the MCP server, and Studio over HTTP |
+| `examples/preview.py`, `examples/preview_streets.py` | Preview renders |
+| `tests/` | Builds every style, size and piece; street pieces join cleanly; styles load from JSON; every block exists in the game (needs a client jar); the door; the MCP server; Studio over HTTP |
 
 ### Compatibility note
 
@@ -161,6 +209,7 @@ Studio (MIT); its license text is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICE
 
 ## Roadmap
 
+- Buildings beyond the timber house: flat-roofed and polygonal footprints, window bands, balconies
 - More roof shapes: hipped, cross-gabled, dormers
 - Porches and lean-to sheds
 - More room types

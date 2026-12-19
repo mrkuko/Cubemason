@@ -68,6 +68,11 @@ label input:focus, label select:focus { outline: none; border-color: var(--accen
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .actions .primary { flex: 1; padding: 10px; }
 #buildMsg { font-size: 12.5px; color: var(--dim); min-height: 18px; }
+.kinds { display: flex; flex-direction: column; gap: 5px; }
+.kinds .group { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); margin-top: 2px; }
+.kinds .seg { flex-wrap: wrap; }
+.fields { display: none; flex-direction: column; gap: 14px; }
+.fields.on { display: flex; }
 #buildMsg.err { color: var(--err); }
 
 /* AI chat */
@@ -146,11 +151,61 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
     </div>
 
     <div id="buildPane" class="pane on">
-      <h2>A house in one click</h2>
-      <p class="lead">Built from Cubemason's parts at once, no AI. Then ask the AI for changes, or save it.</p>
+      <h2>Build in one click</h2>
+      <p class="lead">Finished pieces from Cubemason's parts, at once, no AI. Then ask the AI for changes, or save.</p>
+      <div class="kinds">
+        <div class="group">Buildings</div>
+        <div class="seg"><button data-k="house" class="on">House</button></div>
+        <div class="group">Streets</div>
+        <div class="seg">
+          <button data-k="street">Street</button><button data-k="junction">Junction</button><button data-k="street_end">Dead end</button><button data-k="lamp">Lamp</button><button data-k="planter">Planter</button>
+        </div>
+      </div>
       <label>Name
-        <input id="bName" value="medieval_house" spellcheck="false">
+        <input id="bName" value="house" spellcheck="false">
       </label>
+      <div class="fields" data-for="street">
+        <div class="grid2">
+          <label>Length (z, 3-32)
+            <input id="sLength" type="number" min="3" max="32" value="15">
+          </label>
+          <label>Width (odd, 3-15)
+            <input id="sWidth" type="number" min="3" max="15" step="2" value="7">
+          </label>
+        </div>
+        <p class="lead">Runs north-south, open at both ends.</p>
+      </div>
+      <div class="fields" data-for="junction">
+        <label>Exits
+          <div class="seg" id="sExits">
+            <button data-v="n" class="on">N</button><button data-v="e" class="on">E</button><button data-v="s" class="on">S</button><button data-v="w" class="on">W</button>
+          </div>
+        </label>
+        <div class="grid2">
+          <label>Plaza shape
+            <select id="sShape"><option value="hex">hexagon</option><option value="circle">circle</option><option value="square">square</option></select>
+          </label>
+          <label>Plaza radius (5-13)
+            <input id="sRadius" type="number" min="5" max="13" value="9">
+          </label>
+        </div>
+      </div>
+      <div class="fields" data-for="street_end">
+        <label>In the middle
+          <select id="sFeature"><option value="planter">a planter</option><option value="lamp">a lamp</option><option value="none">nothing</option></select>
+        </label>
+      </div>
+      <div class="fields" data-for="planter">
+        <label>Radius (2-5)
+          <input id="sPlanterRadius" type="number" min="2" max="5" step="0.1" value="2.6">
+        </label>
+      </div>
+      <div class="fields" data-for="street junction street_end lamp planter">
+        <label>Street style
+          <div class="styles" id="sStyles"></div>
+        </label>
+      </div>
+      <div class="fields on" data-for="house">
       <div class="grid2">
         <label>Width (x, the front)
           <input id="bWidth" type="number" min="5" max="15" value="9">
@@ -184,12 +239,11 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
           </select>
         </label>
       </div>
-      <div class="grid2">
-        <label class="check"><input type="checkbox" id="bJetty" checked> Upper floors overhang</label>
-        <label>Variant (seed)
-          <input id="bSeed" type="number" min="0" value="0">
-        </label>
+      <label class="check"><input type="checkbox" id="bJetty" checked> Upper floors overhang</label>
       </div>
+      <label>Variant (seed)
+        <input id="bSeed" type="number" min="0" value="0">
+      </label>
       <div class="actions">
         <button id="buildBtn" class="primary">Build</button>
         <button id="variantBtn" title="Same house, another variant of the block mixes">New variant</button>
@@ -207,6 +261,7 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
             <button class="chip">Build medieval_house: two storeys, 9 x 7, dark_oak style. Save it.</button>
             <button class="chip">Build medieval_townhouse: three storeys, 7 x 11, spruce style, gable to the street. Save it.</button>
             <button class="chip">Build stone_cottage: one storey, 9 x 7, stone style, chimney on the west. Save it.</button>
+            <button class="chip">Build market_square: a circular plaza where streets leave east, south and west, cobble style. Save it.</button>
             <button class="chip">Move the chimney to the west side and add a window where it was.</button>
           </div>
         </div>
@@ -369,7 +424,7 @@ function syncProvider(changed) {
   if (changed) { $("baseUrl").value = pre.base; $("model").value = pre.models[0] || ""; }
   $("models").innerHTML = pre.models.map(m => `<option value="${m}">`).join("");
   const same = providerOf(cfg) === p;
-  $("keyHint").innerHTML = local ? "No key needed. Start the model first (Sytiria: tools/local-ai/start-llm.ps1)." :
+  $("keyHint").innerHTML = local ? "No key needed. Start the model server first (e.g. llama-server on port 8080)." :
     (same && cfg.api_key_set ? `A key is saved (${cfg.api_key_hint}). Leave empty to keep it. ` : "") +
     (pre.keyUrl ? `Get a key: <a href="${pre.keyUrl}" target="_blank" rel="noopener">${new URL(pre.keyUrl).host}</a>` : "");
 }
@@ -392,30 +447,62 @@ $("saveSettings").onclick = async (e) => {
 };
 
 // ---------------------------------------------------------------- Build panel
-async function loadStyles() {
-  const list = await api("/api/styles");
-  $("bStyles").innerHTML = list.map(s =>
-    `<button class="style${s.name === style ? " on" : ""}" data-v="${esc(s.name)}"><b>${esc(s.name.replace("_", " "))}</b><small>${esc(s.description)}</small></button>`).join("");
-  document.querySelectorAll(".style").forEach(b => b.onclick = () => {
-    style = b.dataset.v;
-    document.querySelectorAll(".style").forEach(x => x.classList.toggle("on", x === b));
+let streetStyle = "quartz_copper";
+function styleCards(el, list, current, pick) {
+  el.innerHTML = list.map(s =>
+    `<button class="style${s.name === current ? " on" : ""}" data-v="${esc(s.name)}"><b>${esc(s.name.replaceAll("_", " "))}</b><small>${esc(s.description)}</small></button>`).join("");
+  el.querySelectorAll(".style").forEach(b => b.onclick = () => {
+    pick(b.dataset.v);
+    el.querySelectorAll(".style").forEach(x => x.classList.toggle("on", x === b));
   });
+}
+async function loadStyles() {
+  const all = await api("/api/styles");
+  styleCards($("bStyles"), all.house, style, v => style = v);
+  styleCards($("sStyles"), all.street, streetStyle, v => streetStyle = v);
 }
 document.querySelectorAll("#bStoreys button").forEach(b => b.onclick = () => {
   storeys = +b.dataset.v;
   document.querySelectorAll("#bStoreys button").forEach(x => x.classList.toggle("on", x === b));
 });
+let kind = "house";
+const DEFAULT_NAMES = { house: "house", street: "street", junction: "junction", street_end: "street_end",
+  lamp: "lamp", planter: "planter" };
+document.querySelectorAll(".kinds .seg button").forEach(b => b.onclick = () => {
+  const old = kind;
+  kind = b.dataset.k;
+  document.querySelectorAll(".kinds .seg button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".fields").forEach(f => f.classList.toggle("on", f.dataset.for.split(" ").includes(kind)));
+  if (!$("bName").value || $("bName").value === DEFAULT_NAMES[old]) $("bName").value = DEFAULT_NAMES[kind];
+  $("buildMsg").textContent = "";
+});
+document.querySelectorAll("#sExits button").forEach(b => b.onclick = () => b.classList.toggle("on"));
+
+function buildBody() {
+  const body = { kind, name: $("bName").value, seed: +$("bSeed").value };
+  if (kind === "house") Object.assign(body, {
+    width: +$("bWidth").value, depth: +$("bDepth").value, storeys, style,
+    ridge: $("bRidge").value, chimney: $("bChimney").value, jetty: $("bJetty").checked });
+  else body.style = streetStyle;
+  if (kind === "street") Object.assign(body, { length: +$("sLength").value, width: +$("sWidth").value });
+  if (kind === "junction") Object.assign(body, {
+    exits: [...document.querySelectorAll("#sExits button.on")].map(b => b.dataset.v).join(""),
+    radius: +$("sRadius").value, shape: $("sShape").value });
+  if (kind === "street_end") body.feature = $("sFeature").value;
+  if (kind === "planter") body.radius = +$("sPlanterRadius").value;
+  return body;
+}
+
 async function buildHouse() {
   const msg = $("buildMsg");
   msg.className = ""; msg.textContent = "building…";
   $("buildBtn").disabled = $("variantBtn").disabled = true;
   try {
-    const r = await api("/api/build", {
-      name: $("bName").value, width: +$("bWidth").value, depth: +$("bDepth").value, storeys, style,
-      ridge: $("bRidge").value, chimney: $("bChimney").value, jetty: $("bJetty").checked, seed: +$("bSeed").value,
-    });
-    const notes = r.info.notes.length ? " · " + r.info.notes.join("; ") : "";
-    msg.textContent = `Done in ${r.ms} ms: ${r.info.blocks.toLocaleString()} blocks, ${r.info.windows.length} windows${notes}. Not saved yet.`;
+    const r = await api("/api/build", buildBody());
+    const notes = r.info.notes && r.info.notes.length ? " · " + r.info.notes.join("; ") : "";
+    const extra = r.info.windows ? `, ${r.info.windows.length} windows` :
+      r.info.openings && r.info.openings.length ? `, opens ${r.info.openings.map(o => o.side).join(" / ")}` : "";
+    msg.textContent = `Done in ${r.ms} ms: ${r.info.blocks.toLocaleString()} blocks${extra}${notes}. Not saved yet.`;
     version = -1;
   } catch (e) { msg.className = "err"; msg.textContent = e.message; }
   finally { $("buildBtn").disabled = $("variantBtn").disabled = running; }

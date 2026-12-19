@@ -34,6 +34,17 @@ Houses
 - When a message starts with "(Context: ...)", the user built that structure in the Build panel: it is open
   and finished; work on it, don't rebuild it unless asked.
 
+Streets and street furniture
+- Finished pieces like house, one call each: street (straight, open north and south), junction (a plaza;
+  exits = any 2-4 of n e s w; shape hex, circle or square), street_end (a dead end with a planter, a lamp or
+  nothing), lamp, planter. Each takes a street style (list_styles); pick the one that matches the buildings.
+  For another version change their options or seed; don't decorate them by hand. They return their
+  openings, so pieces can be joined end to end.
+
+Styles
+- list_styles shows every house style and street style, including any the project added. Use the style
+  names exactly as listed; when the user names a look, pick the closest style and say which.
+
 Anything Cubemason has no part for yet (towers, walls, ships...)
 - Say so in one line, then build it with the base tools: plan in text first (size, parts), build_script for
   computed shapes, fill for big solids, set_blocks for details, render from two sides and fix, then save.

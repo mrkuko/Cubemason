@@ -30,7 +30,7 @@ from mcstructure_mcp import server
 from mcstructure_mcp.export import to_mcfunction, to_schem
 
 from .. import __version__, tools
-from ..styles import STYLES
+from ..styles import STREET_STYLES, STYLES
 from .agent import CubemasonAgent, install
 
 CONFIG_DIR = Path.home() / ".cubemason"
@@ -43,8 +43,17 @@ TOKEN = secrets.token_urlsafe(24)
 AGENT = CubemasonAgent()
 _render_lock = threading.Lock()
 _render_cache: dict = {}
-HOUSE_FIELDS = {"width": int, "depth": int, "storeys": int, "style": str, "ridge": str, "jetty": bool,
-                "chimney": str, "seed": int}
+#: What the Build panel can make: kind -> (tool, the form fields it takes and their types)
+KINDS = {
+    "house": (tools.house, {"width": int, "depth": int, "storeys": int, "style": str, "ridge": str,
+                            "jetty": bool, "chimney": str, "seed": int}),
+    "street": (tools.street, {"length": int, "width": int, "style": str, "seed": int}),
+    "junction": (tools.junction, {"exits": str, "radius": int, "shape": str, "width": int, "style": str,
+                                  "seed": int}),
+    "street_end": (tools.street_end, {"feature": str, "width": int, "style": str, "seed": int}),
+    "lamp": (tools.lamp, {"style": str, "seed": int}),
+    "planter": (tools.planter, {"radius": float, "style": str, "seed": int}),
+}
 
 
 # ------------------------------------------------------------------ settings
@@ -113,23 +122,35 @@ def safe_name(text: str) -> str:
 
 
 def build(body: dict) -> dict:
-    """The Build panel: a house from the form, at once."""
+    """The Build panel: a finished piece from the form, at once (no AI)."""
     if AGENT.running:
         raise RuntimeError("The AI is building — wait or press Stop first.")
+    kind = body.get("kind", "house")
+    if kind not in KINDS:
+        raise ValueError(f"Unknown kind {kind!r}. Kinds: {', '.join(KINDS)}")
+    tool, fields = KINDS[kind]
     name = safe_name(body.get("name", ""))
-    args = {k: cast(body[k]) for k, cast in HOUSE_FIELDS.items() if k in body}
+    args = {k: cast(body[k]) for k, cast in fields.items() if k in body}
     t0 = time.perf_counter()
-    info = json.loads(tools.house(name, **args))
+    info = json.loads(tool(name, **args))
     ms = (time.perf_counter() - t0) * 1000
     changed(name)
-    w = info["walls"]
-    AGENT.emit("build", f"{name}: house, {info['storeys']} storeys, {w['x2'] - w['x1'] + 1} × {w['z2'] - w['z1'] + 1}, "
-                        f"{info['style']} style, seed {args.get('seed', 0)} — {info['blocks']:,} blocks in {ms:.0f} ms")
-    AGENT.context = (f"the open structure '{name}' was built with house({json.dumps(args)}); "
-                     f"walls x {w['x1']}-{w['x2']}, z {w['z1']}-{w['z2']}, floors at y {info['floors_y']}, "
-                     f"roof plate y {info['roof_plate_y']}, ridge along {info['ridge_axis']} at y {info['ridge_y']}, "
-                     f"door at {info['door']}, chimney on the {info['chimney']} side")
-    return {"ok": True, "info": info, "ms": round(ms)}
+    blocks = len(server.STRUCTURES[name].blocks)
+    info.setdefault("blocks", blocks)
+    if kind == "house":
+        w = info["walls"]
+        what = (f"house, {info['storeys']} storeys, {w['x2'] - w['x1'] + 1} × {w['z2'] - w['z1'] + 1}, "
+                f"{info['style']} style")
+        AGENT.context = (f"the open structure '{name}' was built with house({json.dumps(args)}); "
+                         f"walls x {w['x1']}-{w['x2']}, z {w['z1']}-{w['z2']}, floors at y {info['floors_y']}, "
+                         f"roof plate y {info['roof_plate_y']}, ridge along {info['ridge_axis']} at y "
+                         f"{info['ridge_y']}, door at {info['door']}, chimney on the {info['chimney']} side")
+    else:
+        what = f"{kind.replace('_', ' ')}, {' × '.join(map(str, info['size']))}"
+        AGENT.context = (f"the open structure '{name}' was built with {kind}({json.dumps(args)}); "
+                         f"size {info['size']}, openings {json.dumps(info.get('openings', []))}")
+    AGENT.emit("build", f"{name}: {what}, seed {args.get('seed', 0)} — {blocks:,} blocks in {ms:.0f} ms")
+    return {"ok": True, "kind": kind, "info": info, "ms": round(ms)}
 
 
 def save_current() -> dict:
@@ -200,7 +221,10 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/config":
             return self._json(public_config(load_config()))
         if url.path == "/api/styles":
-            return self._json([{"name": n, "description": st.description} for n, st in STYLES.items()])
+            return self._json({
+                "house": [{"name": n, "description": st.description} for n, st in STYLES.items()],
+                "street": [{"name": n, "description": st.description} for n, st in STREET_STYLES.items()],
+            })
         if url.path == "/api/files":
             return self._json({"folder": str(server.WORKSPACE), "files": files()})
         if url.path == "/api/preview":

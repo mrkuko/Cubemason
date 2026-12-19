@@ -1,8 +1,16 @@
 """Styles: which blocks a building uses. Every part takes a style, so one house can be rebuilt in another wood
-or stone by changing one word. Mixes like "a*3,b" are picked block by block."""
+or stone by changing one word. Mixes like "a*3,b" are picked block by block.
+
+Two kinds: house styles (Style) and street styles (StreetStyle, for streets, plazas, lamps and planters).
+Projects can add their own without changing Cubemason: point CUBEMASON_STYLES at one or more JSON files
+(separated like PATH), or call load_styles(path). See load_styles for the format.
+"""
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+import json
+import os
+from dataclasses import dataclass, fields, replace
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -75,3 +83,117 @@ def get_style(name: str | Style) -> Style:
     if name not in STYLES:
         raise ValueError(f"Unknown style {name!r}. Styles: {', '.join(STYLES)}")
     return STYLES[name]
+
+
+# ------------------------------------------------------------------ street styles
+@dataclass(frozen=True)
+class StreetStyle:
+    """Blocks for streets, plazas, lamps and planters. A role set to None is left out (no ground lights, no
+    inlay...). Full block states are allowed anywhere ("quartz_pillar[axis=y]")."""
+    name: str
+    description: str
+    # ground
+    border: str                       # the kerb round a paved area
+    channel: str                      # the ring just inside the kerb...
+    channel_light: str | None         # ...with this light every `light_every` blocks (None: no lights)
+    paving: str                       # the rest
+    inlay: str | None                 # lines in the paving: dashes down a street, a plaza's inner outline
+    ring: str | None                  # the ring at a plaza's centre
+    centre: str                       # inside that ring
+    centre_light: str | None          # the very centre
+    # lamp, bottom to top: foot, shaft (any number of blocks), head, cap, top; arms either side of the head
+    # with something hanging under them
+    lamp_foot: str
+    lamp_shaft: tuple[str, ...]
+    lamp_head: str
+    lamp_cap: str | None
+    lamp_top: str | None
+    lamp_arm: str | None              # a block that connects sideways (bars, fence, wall); its [east/west] is set
+    lamp_hanging: str | None          # a lantern id; [hanging=true] is set
+    # planter
+    planter_base: str
+    planter_band: str                 # the rim's lower course
+    planter_rim: str                  # the rim's top (a slab looks best)
+    soil: str
+    flowers: str
+    centre_plant: str
+    light_every: int = 4
+
+
+_QUARTZ_COPPER = StreetStyle(
+    name="quartz_copper",
+    description="clean and modern: calcite kerbs, dark channels with sea lanterns set into the ground, stone "
+                "paving with copper inlays, white quartz lamps with copper heads",
+    border="calcite", channel="polished_deepslate", channel_light="sea_lantern",
+    paving="smooth_stone*5,polished_andesite*4,light_gray_concrete*1",
+    inlay="waxed_cut_copper", ring="waxed_oxidized_cut_copper", centre="smooth_quartz", centre_light="sea_lantern",
+    lamp_foot="smooth_basalt",
+    lamp_shaft=("quartz_pillar[axis=y]", "quartz_pillar[axis=y]", "waxed_cut_copper", "quartz_pillar[axis=y]"),
+    lamp_head="waxed_copper_bulb[lit=true,powered=false]", lamp_cap="waxed_oxidized_cut_copper_slab[type=bottom]",
+    lamp_top="end_rod[facing=up]", lamp_arm="waxed_copper_bars", lamp_hanging="waxed_copper_lantern",
+    planter_base="smooth_basalt", planter_band="waxed_cut_copper", planter_rim="smooth_quartz_slab[type=bottom]",
+    soil="moss_block", flowers="blue_orchid*3,cornflower*3,lily_of_the_valley*2,allium*2,short_grass*4",
+    centre_plant="flowering_azalea",
+)
+
+STREET_STYLES: dict[str, StreetStyle] = {
+    "quartz_copper": _QUARTZ_COPPER,
+    "cobble": StreetStyle(
+        name="cobble",
+        description="old town: stone-brick kerbs, cobbled paving, wooden lamp posts with hanging lanterns, "
+                    "wooden planters",
+        border="stone_bricks*6,mossy_stone_bricks*1", channel="cobblestone*5,mossy_cobblestone*1",
+        channel_light=None,
+        paving="cobblestone*4,stone*2,andesite*2,mossy_cobblestone*1",
+        inlay=None, ring="stone_bricks", centre="polished_andesite", centre_light=None,
+        lamp_foot="cobblestone", lamp_shaft=("spruce_fence",) * 4, lamp_head="spruce_planks",
+        lamp_cap="spruce_slab[type=bottom]", lamp_top=None, lamp_arm="spruce_fence", lamp_hanging="lantern",
+        planter_base="cobblestone", planter_band="spruce_planks", planter_rim="spruce_slab[type=bottom]",
+        soil="grass_block[snowy=false]", flowers="poppy*2,dandelion*2,oxeye_daisy*2,short_grass*5",
+        centre_plant="flowering_azalea",
+    ),
+}
+
+
+def get_street_style(name: str | StreetStyle) -> StreetStyle:
+    if isinstance(name, StreetStyle):
+        return name
+    if name not in STREET_STYLES:
+        raise ValueError(f"Unknown street style {name!r}. Street styles: {', '.join(STREET_STYLES)}")
+    return STREET_STYLES[name]
+
+
+# ------------------------------------------------------------------ project styles from JSON
+def load_styles(path: str | Path) -> list[str]:
+    """Add the styles in a JSON file to STYLES / STREET_STYLES and return their names. Format:
+
+        {"house_styles":  {"my_house":  {"base": "spruce", "description": "...", "log": "birch_log"}},
+         "street_styles": {"my_street": {"base": "quartz_copper", "description": "...", "inlay": null}}}
+
+    "base" (optional) is an existing style whose blocks the new one starts from; give only what differs.
+    Without a base every field of the style is needed. Lists (lamp_shaft) are written as JSON arrays."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    added = []
+    for key, registry, cls in (("house_styles", STYLES, Style), ("street_styles", STREET_STYLES, StreetStyle)):
+        known = {f.name for f in fields(cls)}
+        for name, spec in (data.get(key) or {}).items():
+            spec = dict(spec)
+            base = spec.pop("base", None)
+            unknown = set(spec) - known
+            if unknown:
+                raise ValueError(f"{path}: {key}.{name}: unknown fields {sorted(unknown)}")
+            if "lamp_shaft" in spec:
+                spec["lamp_shaft"] = tuple(spec["lamp_shaft"])
+            spec["name"] = name
+            if base is not None:
+                if base not in registry:
+                    raise ValueError(f"{path}: {key}.{name}: unknown base {base!r}")
+                registry[name] = replace(registry[base], **spec)
+            else:
+                registry[name] = cls(**spec)
+            added.append(name)
+    return added
+
+
+for _path in filter(None, os.environ.get("CUBEMASON_STYLES", "").split(os.pathsep)):
+    load_styles(_path)
