@@ -63,7 +63,8 @@ STYLES: dict[str, Style] = {
         stone="stone_bricks*5,cobblestone*3,cracked_stone_bricks*1,mossy_stone_bricks*1"),
     "stone": replace(
         _SPRUCE, name="stone",
-        description="a stone cottage: stone walls on every storey, spruce roof",
+        description="a stone cottage: stone ground floor, upper floors framed in spruce with stone infill, "
+                    "spruce roof",
         infill="cobblestone*5,stone_bricks*3,andesite*1,mossy_cobblestone*1"),
 }
 

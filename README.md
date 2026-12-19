@@ -113,7 +113,7 @@ faces). A storey stands on `floor_y`; its walls occupy `floor_y+1 .. floor_y+3` 
 | `spruce` | Dark spruce frame, white infill, stone ground floor, spruce roof with dark oak trim |
 | `oak` | Light oak frame, white infill, oak roof with spruce trim |
 | `dark_oak` | Black-and-white Tudor |
-| `stone` | Stone walls on every storey, spruce roof |
+| `stone` | Stone ground floor, upper floors framed in spruce with stone infill, spruce roof |
 
 Styles are defined in [cubemason/styles.py](cubemason/styles.py). To add one, copy an existing entry and
 change its blocks.
