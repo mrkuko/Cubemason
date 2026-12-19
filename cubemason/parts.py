@@ -19,6 +19,12 @@ def _log(style: Style, axis: str) -> str:
     return f"{style.log}[axis={axis}]"
 
 
+def _stairs(material: str, facing: str, half: str = "bottom") -> str:
+    """A straight stair. facing = the side of the full-height back; half "top" = upside down. The shape is
+    always given: without it, the game (on neighbour updates) and renderers can turn the stair into a corner."""
+    return f"{material}_stairs[facing={facing},half={half},shape=straight]"
+
+
 def _wall_axis(side: str) -> str:
     """The axis a wall runs along: the south and north walls run along x."""
     return "x" if side in ("north", "south") else "z"
@@ -79,7 +85,7 @@ def corbels(c: Canvas, cells: list[tuple[int, int]], outward: str, y: int, style
     their tall side against the wall."""
     dx, dz = DIRS[outward]
     for x, z in cells:
-        c.put(x + dx, y, z + dz, f"{style.roof_trim}_stairs[facing={OPPOSITE[outward]},half=top]")
+        c.put(x + dx, y, z + dz, _stairs(style.roof_trim, OPPOSITE[outward], "top"))
 
 
 # ------------------------------------------------------------------ openings
@@ -124,7 +130,7 @@ def door(c: Canvas, x: int, y: int, z: int, outward: str, style: Style, frame: b
     c.put(x - ox, y + 1, z - oz, "air")
     if hood:
         for s in (-1, 0, 1):
-            c.put(x + ax * s + ox, y + 2, z + az * s + oz, f"{style.roof_trim}_stairs[facing={inward},half=bottom]")
+            c.put(x + ax * s + ox, y + 2, z + az * s + oz, _stairs(style.roof_trim, inward))
     if lantern:
         c.put(x + ax + ox, y + 1, z + az + oz, f"{style.light}[hanging=true]")
     for k in range(1, path + 1):
@@ -167,9 +173,9 @@ def roof(c: Canvas, x1: int, z1: int, x2: int, z2: int, y: int, ridge_axis: str,
                     put(u, yy + 1, v, f"{style.ridge}[type=bottom]")
                     continue
                 wood = style.roof_trim if verge else style.roof
-                put(u, yy, v, f"{wood}_stairs[facing={face},half=bottom]")
+                put(u, yy, v, _stairs(wood, face))
                 if verge and i > 0:                               # the verge doubled underneath
-                    put(u, yy - 1, v, f"{style.roof_trim}_stairs[facing={OPPOSITE[face]},half=top]")
+                    put(u, yy - 1, v, _stairs(style.roof_trim, OPPOSITE[face], "top"))
         if lo + i == hi - i - 1:                                  # even width: close the gap at the top
             for v in range(ends[0], ends[1] + 1):
                 put(lo + i, yy + 1, v, f"{style.ridge}[type=bottom]")
@@ -202,7 +208,7 @@ def chimney(c: Canvas, x: int, z: int, outward: str, y0: int, shoulder_y: int, t
             for s in (-1, 1):
                 c.put(x + ax * s, yy, z + az * s, style.chimney)
     for s, face in ((-1, ALONG_RIGHT[outward]), (1, OPPOSITE[ALONG_RIGHT[outward]])):
-        c.put(x + ax * s, shoulder_y + 1, z + az * s, f"stone_brick_stairs[facing={face},half=bottom]")
+        c.put(x + ax * s, shoulder_y + 1, z + az * s, _stairs("stone_brick", face))
     c.put(x, top_y + 1, z, "campfire[lit=true,signal_fire=false,facing=north]")
 
 
@@ -247,8 +253,8 @@ def furnish(c: Canvas, x1: int, z1: int, x2: int, z2: int, floor_y: int, style: 
         zc = (z1 + z2) // 2
         if put(x1, zc, f"{wood}_fence", "table"):
             c.put(x1, y + 1, zc, f"{wood}_pressure_plate")
-            put(x1, zc - 1, f"{wood}_stairs[facing=north,half=bottom]", "chair")
-            put(x1, zc + 1, f"{wood}_stairs[facing=south,half=bottom]", "chair")
+            put(x1, zc - 1, _stairs(wood, "north"), "chair")
+            put(x1, zc + 1, _stairs(wood, "south"), "chair")
         put(x2, z2, "barrel[facing=up,open=false]", "barrel")
     elif room == "bedroom":
         # the bed against the back (north) wall at the east end, head to the wall; a chest beside it

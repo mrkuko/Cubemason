@@ -24,6 +24,15 @@ def test_house_builds(style, w, d, n):
     assert all(s.inside(*p) for p in s.blocks)
 
 
+@pytest.mark.parametrize("style", list(STYLES))
+def test_stairs_are_straight(style):
+    # A stair without a shape can be resolved to a corner by the game or a renderer.
+    s, _ = build_house("t", 9, 7, 2, style)
+    stairs = [b for b in s.blocks.values() if "_stairs[" in b]
+    assert stairs
+    assert all("shape=straight" in b for b in stairs)
+
+
 @pytest.mark.parametrize("w,d,n", [(9, 7, 2), (7, 7, 1), (7, 11, 2)])
 def test_door_is_usable(w, d, n):
     # check_walkable also reports decorative stairs (chairs, chimney shoulders, the door hood) as steps

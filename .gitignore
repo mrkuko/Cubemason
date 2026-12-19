@@ -7,3 +7,6 @@ dist/
 .pytest_cache/
 .vscode/
 .idea/
+
+# Private notes and scratch files: anything starting with "_" in the repository root
+/_*
