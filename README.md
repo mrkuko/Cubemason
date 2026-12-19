@@ -5,18 +5,21 @@ shutters and sill, a framed door with a hood, an outside chimney, furniture, and
 into a finished house in one call. The caller (an AI assistant or a script) decides **what** and **where**;
 the parts handle **how** it looks.
 
+Use it three ways: **Cubemason Studio**, its own local web app (build from a form with no AI, or ask an AI;
+preview; save into your project), as an **MCP server** for Claude Code or OpenCode, or from **Python**.
+
 Cubemason is built on [minecraft-structure-mcp](https://github.com/WebitroHQ/minecraft-structure-mcp), which
 holds the structure in memory, saves `.nbt` / `.schem` files and renders with the game's own textures.
-Cubemason registers its parts alongside that project's tools without modifying it.
+Cubemason uses it as a library and registers its parts alongside that project's tools without modifying it.
 
 ```
- AI assistant (Structure Studio with a local model, Claude Code, OpenCode, ...)
-        │ calls: house(...), window(...), roof(...)   + base tools: render, save_structure, fill, ...
-        ▼
- cubemason              building parts and their design
+ Cubemason Studio (browser)      Claude Code / OpenCode (MCP)      your Python script
+   Build form │  AI chat │                 │                              │
+              ▼          ▼                 ▼                              ▼
+ cubemason       building parts and their design: house, storey, roof, window, door, chimney, furnish
         │ places blocks through
         ▼
- minecraft-structure-mcp   structures in memory, .nbt/.schem files, renders
+ minecraft-structure-mcp   structures in memory, .nbt/.schem files, renders, the AI's tool loop
 ```
 
 ## Motivation
@@ -47,17 +50,28 @@ python -m pytest -q
 
 ## Usage
 
-### Structure Studio
+### Cubemason Studio
 
-Structure Studio is the browser app shipped with minecraft-structure-mcp. `cubemason-studio` starts it with
-the Cubemason parts added:
+A local web app (127.0.0.1 only):
 
 ```bash
-export MCSTRUCT_WORKSPACE=/path/to/structures   # where files are saved
-cubemason-studio                                # http://127.0.0.1:8790
+export MCSTRUCT_WORKSPACE=/path/to/structures   # where Save to project writes, and Open… lists
+cubemason-studio                                # http://127.0.0.1:8790   (--port, --no-browser)
 ```
 
-A request can be short: `Build medieval_bakery: one storey, 9 x 7, oak style. Save it.`
+- **Build tab, no AI:** name, size, storeys, style, roof direction, chimney, overhang, variant. *Build* makes
+  the house at once (a few milliseconds); *New variant* builds it again with another seed.
+- **AI tab:** describe a building, or ask for changes to the one that is open, including one made in the
+  Build tab (the AI is told how it was built). Requests can be short:
+  `Build medieval_bakery: one storey, 9 x 7, oak style. Save it.` or `Move the chimney to the west side.`
+  The AI changes what `house` has an option for by rebuilding with that option, and adds the rest with the
+  parts. Settings: a local model through llama.cpp (default `http://127.0.0.1:8080/v1`), Ollama, LM Studio,
+  Claude or any OpenAI-compatible server; stored in `~/.cubemason/studio.json`.
+- **Preview:** four corners, a cut at any height. **Save to project** writes `.nbt` and `.schem` into the
+  workspace; **Open…** loads a saved one.
+
+The AI's tool loop and the model connections come from minecraft-structure-mcp; the page, the server, the
+AI's instructions and the Build panel are Cubemason's.
 
 ### MCP server
 
@@ -128,15 +142,22 @@ change its blocks.
 | `cubemason/house.py` | `build_house`: the parts assembled into a house |
 | `cubemason/tools.py` | The parts exposed as tools |
 | `cubemason/server.py` | MCP server: base tools plus parts |
-| `cubemason/studio.py` | Structure Studio with the parts registered |
+| `cubemason/studio/app.py` | Cubemason Studio: web server, Build panel, save / open |
+| `cubemason/studio/agent.py` | The AI's instructions and tools in Studio |
+| `cubemason/studio/static/index.html` | The page |
 | `examples/preview.py` | Preview renders |
-| `tests/` | Builds every style and size; checks the door, Studio integration and the MCP server |
+| `tests/` | Builds every style and size; checks the door, the MCP server, and Studio over HTTP |
 
 ### Compatibility note
 
-`studio.py` registers the parts by wrapping a lookup function and extending a list in
-`mcstructure_mcp.studio.tools`. If a future release of minecraft-structure-mcp renames these, the tests will
-fail and `studio.py` will need updating.
+`studio/agent.py` gives the AI its tools by wrapping a lookup function and extending a list in
+`mcstructure_mcp.studio.tools`, and reuses its `Agent` class. If a future release of minecraft-structure-mcp
+renames these, the tests fail and `studio/agent.py` needs updating.
+
+## License notes
+
+Parts of Cubemason Studio's page and request handling are adapted from minecraft-structure-mcp's Structure
+Studio (MIT); its license text is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Roadmap
 

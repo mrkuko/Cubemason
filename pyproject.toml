@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cubemason"
-version = "0.1.0"
+version = "0.2.0"
 description = "Building parts for Minecraft structures (storeys, roofs, windows, doors, chimneys) as MCP tools, on top of minecraft-structure-mcp"
 readme = "README.md"
 requires-python = ">=3.11"
-# Upper bound: studio.py and server.py use internals of minecraft-structure-mcp (see README, Compatibility note).
+# Upper bound: studio/ and server.py use internals of minecraft-structure-mcp (see README, Compatibility note).
 dependencies = ["minecraft-structure-mcp>=0.5,<0.6"]
 keywords = ["minecraft", "mcp", "structure", "nbt", "procedural"]
 classifiers = [
@@ -27,7 +27,10 @@ cubemason = "cubemason.server:main"
 cubemason-studio = "cubemason.studio:main"
 
 [tool.setuptools]
-packages = ["cubemason"]
+packages = ["cubemason", "cubemason.studio"]
+
+[tool.setuptools.package-data]
+"cubemason.studio" = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
