@@ -1,6 +1,6 @@
 """Build a plan and render it: two opposite corners plus a cut through the ground floor, in one image.
 
-    python examples/preview_plan.py PLAN.json OUT_DIR
+    python examples/preview_plan.py PLAN.json|PRESET OUT_DIR
 
 PLAN.json: {"style": "spruce", "masses": [{...}, ...]}  (see cubemason/plan.py for the mass fields)
 """
@@ -14,10 +14,16 @@ from mcstructure_mcp.render import Renderer
 
 from cubemason.plan import build_plan
 
-plan_path, out = Path(sys.argv[1]), Path(sys.argv[2])
+from cubemason.presets import PRESETS
+
+arg, out = sys.argv[1], Path(sys.argv[2])
 out.mkdir(parents=True, exist_ok=True)
-plan = json.loads(plan_path.read_text(encoding="utf-8"))
-s, info = build_plan(plan_path.stem, plan["masses"], plan.get("style", "spruce"), seed=plan.get("seed", 0))
+if arg in PRESETS:                                   # a preset name, or a JSON file
+    plan, stem = PRESETS[arg], arg
+else:
+    plan, stem = json.loads(Path(arg).read_text(encoding="utf-8")), Path(arg).stem
+s, info = build_plan(stem, plan["masses"], plan.get("style", "spruce"), seed=plan.get("seed", 0),
+                     features=plan.get("features"))
 r = Renderer(Assets())
 shots = [r.iso(s, scale=18, yaw=yaw) for yaw in (0, 180)] + [r.iso(s, scale=18, yaw=0, cut_y=3)]
 
@@ -35,6 +41,6 @@ x = 20
 for i in shots:
     sheet.paste(i, (x, 20))
     x += i.width + 20
-sheet.save(out / f"{plan_path.stem}.png")
-s.save(out / f"{plan_path.stem}.nbt")
-print(json.dumps({k: info[k] for k in ("size", "masses", "doors", "doorways", "chimneys", "notes", "blocks")}))
+sheet.save(out / f"{stem}.png")
+s.save(out / f"{stem}.nbt")
+print(json.dumps({k: info[k] for k in ("size", "doors", "notes", "blocks")}))

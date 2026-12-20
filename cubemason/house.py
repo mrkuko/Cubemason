@@ -82,11 +82,11 @@ def build_house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, sty
                 bz1, bz2 = z1 - jet, z2 + jet
             else:
                 bx1, bx2 = x1 - jet, x2 + jet
-        kind = "stone" if i == 0 else "timber"
+        kind = st.ground_walls if i == 0 else st.upper_walls
         info = parts.storey(c, bx1, bz1, bx2, bz2, i * STOREY_HEIGHT, STOREY_HEIGHT, st, kind=kind,
                             own_floor=i > 0)
         boxes.append((bx1, bz1, bx2, bz2))
-        infos.append(info)
+        infos.append(dict(info, kind=kind))
     # brackets under the overhang
     if jet:
         long_sides = ("north", "south") if axis == "x" else ("west", "east")
@@ -120,7 +120,8 @@ def build_house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, sty
     # windows: every wall of every storey
     windows = []
     for i, (bx1, bz1, bx2, bz2) in enumerate(boxes):
-        timber = i > 0
+        timber = infos[i]["kind"] == "timber"
+        tall = infos[i]["kind"] != "stone"
         y = i * STOREY_HEIGHT + 2
         for side in ("north", "east", "south", "west"):
             cells = wall_cells(bx1, bz1, bx2, bz2, side)
@@ -133,7 +134,7 @@ def build_house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, sty
                 reach = 2 if i == 0 else 1
                 avoid |= {cells[j] for j in range(max(0, mid - reach), min(len(cells), mid + reach + 1))}
             for (wx, wz), w in _windows_on(cells, infos[i]["posts"][side], avoid, timber):
-                parts.window(c, wx, y, wz, side, st, width=w, height=2 if timber else 1)
+                parts.window(c, wx, y, wz, side, st, width=w, height=2 if tall else 1)
                 windows.append({"storey": i, "side": side, "x": wx, "y": y, "z": wz, "width": w})
 
     # a ladder up through each upper floor, in the north-west corner inside

@@ -13,9 +13,11 @@ from . import tools
 
 INSTRUCTIONS = """Cubemason builds Minecraft structures from finished building parts. For a house, call `house`
 first: one call builds a complete, good-looking house (foundation, storeys, roof, windows, door, chimney,
-furniture) and returns where everything is. For a building of several masses (an L shape, a wing, a lean-to
-shed), call `building` with a plan instead, render it, read its notes and revise the plan. Then adjust with the parts (window, door, chimney, storey, roof,
-furnish) or the base tools (fill, set_blocks, undo), look with render, and save with save_structure /
+furniture) and returns where everything is. For anything else (farms, bakeries, smithies, taverns, town
+houses, villas, desert houses, wings and sheds, rooms, fields and pens), design a plan and call `building`:
+list_styles shows the styles, wall kinds, roofs, room types and yard features; list_presets gives ready
+plans to start from and change. Render it, read its notes and revise the plan. Then adjust with the parts
+(window, door, chimney, storey, roof, furnish) or the base tools (fill, set_blocks, undo), look with render, and save with save_structure /
 export_schem. Prefer parts over placing blocks by hand: the parts carry the design."""
 
 

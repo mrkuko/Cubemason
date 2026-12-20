@@ -103,10 +103,11 @@ Renders a house from two sides plus a cut through each floor, in a single image:
 python examples/preview.py OUT_DIR 9 7 2 dark_oak 3   # width depth storeys style seed
 ```
 
-A building plan (see [Buildings from a plan](#buildings-from-a-plan)), from a JSON file
-`{"style": "dark_oak", "masses": [...]}`:
+A building plan (see [Buildings from a plan](#buildings-from-a-plan)): a preset by name, or a JSON file
+`{"style": "dark_oak", "masses": [...], "features": [...]}`:
 
 ```bash
+python examples/preview_plan.py farm OUT_DIR
 python examples/preview_plan.py PLAN.json OUT_DIR
 ```
 
@@ -115,15 +116,16 @@ python examples/preview_plan.py PLAN.json OUT_DIR
 | Tool | Description |
 |---|---|
 | `house` | A complete house: foundation, stone ground floor, timber upper floors (overhanging the long sides), gable roof, windows, door, chimney, furniture and ladders. Returns the positions of every element. |
-| `building` | A building of several masses from a plan: an L or T shape, a house with a wing, a lean-to shed. See below. |
-| `list_styles` | The available styles. |
+| `building` | Any building, farm or yard from a plan: masses with their walls, roofs and rooms, and features round them (fields, pens, a well...). See below. |
+| `list_presets` | Ready plans (farm, bakery, smithy, town house, tavern, villa, desert house, log cabin, cottage), each with its full plan to copy and change. |
+| `list_styles` | Everything a design can use: house styles, wall kinds, roof shapes, room types, yard features, street styles. |
 | `foundation` | Stone plinth flush with the walls, floor inside. |
-| `storey` | Walls of one storey, `timber` (posts every 4 blocks, infill) or `stone` (timber corners), with the beam ring on top. |
+| `storey` | Walls of one storey of any wall kind (`timber`, `stone`, `log`, `plaster`, `brick`), with the beam ring on top. |
 | `roof` | Gable roof: 45° stairs, eaves overhang, darker doubled verge at the ends, ridge beam with cap, gable triangles with a centre post and attic windows. |
 | `window` | Glass panes joined to the wall, open shutters flat against the wall, a sill. |
 | `door` | Door with log frame, stair hood, hanging lantern and path. |
 | `chimney` | Outside chimney, 3 wide at the base, stepping in to a 1-wide stack topped with a smoking campfire. |
-| `furnish` | `living` (furnace, crafting table, barrels, table and chairs) or `bedroom` (bed, chest, bookshelf), plus a lantern. |
+| `furnish` | Furniture for a room of any room type (living, bedroom, kitchen, bakery, shop, storage, workshop, library, dining, tavern, barn, stable), plus a lantern. |
 
 **Coordinates:** x = east, y = up, z = south. Walls are given as a box `x1..x2 / z1..z2` (their outside
 faces). A storey stands on `floor_y`; its walls occupy `floor_y+1 .. floor_y+3` and its beam ring is at
@@ -131,23 +133,41 @@ faces). A storey stands on `floor_y`; its walls occupy `floor_y+1 .. floor_y+3` 
 
 ### Buildings from a plan
 
-`house` always builds one rectangle. `building` takes a **plan**: a list of masses (blocks of building), the
-first standing on its own and each later one attached to a side of an earlier one, sharing that wall. The AI
-designs (which masses, how big, how tall, which roof); Cubemason builds every mass properly, lowest first so
-taller ones close the joins, cuts doorways between masses and adds windows, doors, a chimney, ladders and
-furniture only where nothing is in the way.
+`house` always builds one rectangle. `building` takes a **plan**, and the AI designs it:
+
+- **masses** (blocks of building): the first stands on its own, each later one is attached to a side of an
+  earlier one (sharing that wall) or stands apart. Each has a size, storeys, a style, a wall kind per storey
+  (`timber`, `stone`, `log`, `plaster`, `brick`, or `stone_then_timber`...), a roof (`gable`, `hipped`, `flat`
+  with a parapet, `lean_to`), doors (1 or 2 wide), a chimney, and **rooms**: per storey a room type, or a list
+  of room types to divide that floor into with partition walls and doorways.
+- **features** round the masses: `field` (farmland, irrigation, crops, a scarecrow), `pen` (fence, gate, hay,
+  water), `well`, `haystack`, `woodpile`, `garden`, placed beside a mass or another feature.
 
 ```json
-[{"id": "main", "width": 11, "depth": 7, "storeys": 2},
- {"id": "wing", "attach_to": "main", "side": "south", "align": "end", "width": 5, "depth": 6},
- {"id": "shed", "attach_to": "main", "side": "west", "width": 4, "depth": 5, "roof": "lean_to"}]
+{"style": "dark_oak",
+ "masses": [{"id": "bakery", "width": 11, "depth": 7, "storeys": 2, "door_width": 2,
+             "rooms": [["shop", "bakery"], ["bedroom", "living"]]},
+            {"id": "store", "attach_to": "bakery", "side": "west", "width": 5, "depth": 5, "roof": "lean_to",
+             "rooms": ["storage"]}],
+ "features": [{"type": "woodpile", "attach_to": "bakery", "side": "north", "width": 5, "depth": 2}]}
 ```
 
-Each mass takes a size, storeys, `roof` (`gable` or `lean_to`), `walls`, `jetty`, and optionally a `door`,
-`chimney` and `rooms`; the full list with defaults is `MASS_FIELDS` in [cubemason/plan.py](cubemason/plan.py)
-and the tool's description. The result includes **notes** on anything that will look rough (a wing whose roof
-reaches its host's eaves, an even span under a gable): the AI reads them, changes the plan and calls
+Cubemason does the craft: masses lowest first so taller ones close the joins, doorways between masses,
+windows, doors and chimneys only where nothing is in the way, ladders, and furniture laid out per room type.
+Styles, wall kinds and roofs mix freely (a brick house beside a timber barn, a flat-roofed wing on a hipped
+villa). The full field lists are `MASS_FIELDS` and `FEATURE_FIELDS` in [cubemason/plan.py](cubemason/plan.py)
+and the tool's description.
+
+The result includes **notes** on anything that will look rough (a wing whose roof reaches its host's eaves, an
+even span under a gable, a path running into a field): the AI reads them, changes the plan and calls
 `building` again.
+
+**Presets** ([cubemason/presets.py](cubemason/presets.py)) are ready plans: `farm`, `bakery`, `smithy`,
+`townhouse`, `tavern`, `villa`, `desert_house`, `log_cabin`, `cottage`. `building(preset="farm")` builds one
+as it is; `list_presets("farm")` returns its plan for the AI to change (sizes, style, rooms, more fields).
+
+**Room types** ([cubemason/rooms.py](cubemason/rooms.py)) are data: a list of items with where they go
+(`wall`, `corner`, `bed`, `table`, `long_table`, `counter`, `rug`). A new room type is a few lines.
 
 ### Streets and street furniture
 
@@ -167,14 +187,20 @@ across an opening, and every piece returns its openings (side, middle cell, widt
 
 ## Styles
 
-House styles (`house` and its parts):
+House styles (`house`, `building` and the parts). A style decides the blocks *and* the construction: the
+wall kind of the ground and upper floors, the default roof, corner blocks and floor bands.
 
-| Style | Look |
-|---|---|
-| `spruce` | Dark spruce frame, white infill, stone ground floor, spruce roof with dark oak trim |
-| `oak` | Light oak frame, white infill, oak roof with spruce trim |
-| `dark_oak` | Black-and-white Tudor |
-| `stone` | Stone ground floor, upper floors framed in spruce with stone infill, spruce roof |
+| Style | Look | Walls | Roof |
+|---|---|---|---|
+| `spruce` | Dark spruce frame, white infill, spruce roof with dark oak trim | stone / timber | gable |
+| `oak` | Light oak frame, white infill, oak roof with spruce trim | stone / timber | gable |
+| `dark_oak` | Black-and-white Tudor | stone / timber | gable |
+| `stone` | Stone cottage with spruce corner posts | stone / stone | gable |
+| `log_cabin` | Spruce logs crossed at the corners | log / log | gable |
+| `brick` | Brick town house with stone quoins, dark slate roof | brick / brick | hipped |
+| `desert` | Smooth sandstone, parapets, jungle wood | plaster / plaster | flat |
+| `mediterranean` | White plaster, stripped oak beams, red tiles, teal shutters | plaster / plaster | hipped |
+| `barn` | Plank walls between spruce posts | timber / timber | gable |
 
 Street styles (`street`, `junction`, `street_end`, `lamp`, `planter`):
 
@@ -214,7 +240,10 @@ A project can add styles without changing Cubemason: write them in a JSON file a
 | `cubemason/styles.py` | House and street styles; loading project styles from JSON |
 | `cubemason/parts.py` | Building parts |
 | `cubemason/house.py` | `build_house`: the parts assembled into a house |
-| `cubemason/plan.py` | `build_plan`: a building from a plan of masses |
+| `cubemason/plan.py` | `build_plan`: a building from a plan of masses and features |
+| `cubemason/rooms.py` | Room types and how a room is furnished |
+| `cubemason/yard.py` | Fields, pens, wells, haystacks, woodpiles, gardens |
+| `cubemason/presets.py` | Ready plans: farm, bakery, smithy, town house, ... |
 | `cubemason/geometry.py` | Hexagons, circles, lines, and each cell's distance from an area's edge |
 | `cubemason/streets.py` | Streets, junctions, dead ends, lamps and planters |
 | `cubemason/tools.py` | The parts exposed as tools |
@@ -238,8 +267,8 @@ Studio (MIT); its license text is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICE
 
 ## Roadmap
 
-- Buildings beyond the timber house: flat-roofed and polygonal footprints, window bands, balconies
-- More roof shapes: hipped, cross-gabled (wings as tall as their host), dormers
-- More masses for plans: towers, porches
-- `house` as a one-mass plan
-- More room types
+- Cross-gabled joins (wings as tall as their host), dormers, steeper roofs
+- More masses for plans: towers, porches, balconies; polygonal footprints
+- Animals in pens (entities), signs over shops
+- Terrain: building on a slope
+- `house` as a one-mass plan; a plan editor in the Studio Build panel

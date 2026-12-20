@@ -40,10 +40,14 @@ def foundation(c: Canvas, x1: int, z1: int, x2: int, z2: int, y: int, style: Sty
 
 
 def floor_ring(c: Canvas, x1: int, z1: int, x2: int, z2: int, y: int, style: Style) -> None:
-    """A timber floor: beams round the edge (lying along each wall), planks inside."""
+    """A floor: beams round the edge (lying along each wall; or the style's `beam` band), planks inside."""
     for x in range(x1, x2 + 1):
         for z in range(z1, z2 + 1):
-            if z in (z1, z2) and x not in (x1, x2):
+            edge = x in (x1, x2) or z in (z1, z2)
+            if edge and style.beam:                     # a band; the corners carry on the wall's corners
+                corner = x in (x1, x2) and z in (z1, z2)
+                c.put(x, y, z, style.corner if corner and style.corner else style.beam)
+            elif z in (z1, z2) and x not in (x1, x2):
                 c.put(x, y, z, _log(style, "x"))
             elif x in (x1, x2) and z not in (z1, z2):
                 c.put(x, y, z, _log(style, "z"))
@@ -54,14 +58,36 @@ def floor_ring(c: Canvas, x1: int, z1: int, x2: int, z2: int, y: int, style: Sty
 
 
 # ------------------------------------------------------------------ storeys
+def _wall_block(kind: str, style: Style, side: str, i: int, n: int, posts: list[int], row: int) -> str:
+    """The block at position i (of n, left to right) in row `row` (1 = lowest) of a wall of this kind."""
+    corner = i in (0, n - 1)
+    if kind == "timber":
+        return _log(style, "y") if i in posts else style.infill
+    if kind == "log":                    # logs along the wall; at the corners they cross, a course at a time
+        if corner:
+            return _log(style, "x" if row % 2 else "z")
+        return _log(style, _wall_axis(side))
+    body = style.stone if kind in ("stone", "brick") else style.infill
+    if kind == "brick":                  # quoins: long and short courses at the corners
+        if corner or (i in (1, n - 2) and row % 2):
+            return style.corner or "stone_bricks"
+        return body
+    if corner:
+        return style.corner or _log(style, "y")
+    return body
+
+
 def storey(c: Canvas, x1: int, z1: int, x2: int, z2: int, floor_y: int, height: int, style: Style,
            kind: str = "timber", spacing: int = 4, own_floor: bool = True) -> dict:
-    """One storey: walls, posts and the top ring. kind "stone": stone walls with timber corner posts;
-    "timber": a timber frame (posts every `spacing` blocks) filled with the style's infill.
-    own_floor: also lay this storey's floor layer (beams round the edge, planks inside) at floor_y; off for
-    the ground floor, which stands on the foundation. Returns the post positions per side."""
+    """One storey: walls and the top ring. kind (see styles.WALL_KINDS): "timber" a frame with posts every
+    `spacing` blocks and the style's infill; "stone" stone walls; "log" a log cabin; "plaster" the infill as a
+    smooth wall; "brick" stone with quoins. own_floor: also lay this storey's floor layer (beams round the
+    edge, planks inside) at floor_y; off for the ground floor, which stands on the foundation. Returns the
+    post positions per side (the corners, for all kinds but timber)."""
     if x2 - x1 < 2 or z2 - z1 < 2:
         raise ValueError("A storey needs at least 3 x 3 blocks.")
+    if kind not in ("timber", "stone", "log", "plaster", "brick"):
+        raise ValueError(f"Unknown wall kind {kind!r}: timber, stone, log, plaster or brick")
     if own_floor:
         floor_ring(c, x1, z1, x2, z2, floor_y, style)
     top = floor_y + height
@@ -72,7 +98,14 @@ def storey(c: Canvas, x1: int, z1: int, x2: int, z2: int, floor_y: int, height: 
         posts[side] = [cells[i] for i in idx]
         for i, (x, z) in enumerate(cells):
             for y in range(floor_y + 1, top):
-                c.put(x, y, z, _log(style, "y") if i in idx else (style.infill if kind == "timber" else style.stone))
+                c.put(x, y, z, _wall_block(kind, style, side, i, len(cells), idx, y - floor_y))
+    if kind == "log":                    # the crossed log ends stick out at the corners
+        for x, z, dx, dz in ((x1, z1, -1, -1), (x2, z1, 1, -1), (x1, z2, -1, 1), (x2, z2, 1, 1)):
+            for y in range(floor_y + 1, top):
+                if (y - floor_y) % 2:
+                    c.put(x + dx, y, z, _log(style, "x"), keep=True)
+                else:
+                    c.put(x, y, z + dz, _log(style, "z"), keep=True)
     # the top ring: beams lying along each wall, planks inside
     floor_ring(c, x1, z1, x2, z2, top, style)
     # clear the room
@@ -111,30 +144,35 @@ def window(c: Canvas, x: int, y: int, z: int, outward: str, style: Style, width:
 
 
 def door(c: Canvas, x: int, y: int, z: int, outward: str, style: Style, frame: bool = True, hood: bool = True,
-         lantern: bool = True, path: int = 3) -> None:
-    """A door in the wall at (x, y, z) (y = its lower half), opening inwards. frame: log posts beside it and a
-    beam over it; hood: a little stair roof over it outside; lantern: hanging under the hood; path: blocks
-    of path from the door outwards at y-1."""
+         lantern: bool = True, path: int = 3, width: int = 1) -> None:
+    """A door in the wall at (x, y, z) (y = its lower half; with width 2, the left leaf as seen from
+    outside), opening inwards. frame: log posts beside it and a beam over it; hood: a little stair roof over
+    it outside; lantern: hanging under the hood; path: blocks of path from the door outwards at y-1."""
     ax, az = DIRS[ALONG_RIGHT[outward]]
     ox, oz = DIRS[outward]
     inward = OPPOSITE[outward]
+    span = range(-1, width + 1)
     if frame:
-        for s in (-1, 1):
+        for s in (-1, width):
             for yy in (y, y + 1):
                 c.put(x + ax * s, yy, z + az * s, _log(style, "y"))
-        for s in (-1, 0, 1):
+        for s in span:
             c.put(x + ax * s, y + 2, z + az * s, _log(style, _wall_axis(outward)))
-    c.put(x, y, z, f"{style.door}[facing={inward},half=lower,hinge=left,open=false]")
-    c.put(x, y + 1, z, f"{style.door}[facing={inward},half=upper,hinge=left,open=false]")
-    c.put(x - ox, y, z - oz, "air")                      # keep the way in clear
-    c.put(x - ox, y + 1, z - oz, "air")
+    for k in range(width):
+        # hinge sides are as seen looking along `facing` (inwards); a pair hinges on its outer edges
+        hinge = "left" if k == 0 else "right"
+        px, pz = x + ax * k, z + az * k
+        c.put(px, y, pz, f"{style.door}[facing={inward},half=lower,hinge={hinge},open=false]")
+        c.put(px, y + 1, pz, f"{style.door}[facing={inward},half=upper,hinge={hinge},open=false]")
+        c.put(px - ox, y, pz - oz, "air")                # keep the way in clear
+        c.put(px - ox, y + 1, pz - oz, "air")
+        for d in range(1, path + 1):
+            c.put(px + ox * d, y - 1, pz + oz * d, style.path)
     if hood:
-        for s in (-1, 0, 1):
+        for s in span:
             c.put(x + ax * s + ox, y + 2, z + az * s + oz, _stairs(style.roof_trim, inward))
     if lantern:
-        c.put(x + ax + ox, y + 1, z + az + oz, f"{style.light}[hanging=true]")
-    for k in range(1, path + 1):
-        c.put(x + ox * k, y - 1, z + oz * k, style.path)
+        c.put(x + ax * width + ox, y + 1, z + az * width + oz, f"{style.light}[hanging=true]")
 
 
 # ------------------------------------------------------------------ roof
@@ -194,6 +232,53 @@ def roof(c: Canvas, x1: int, z1: int, x2: int, z2: int, y: int, ridge_axis: str,
                 if w_lo < u < w_hi and y + 2 < y + min(u - lo, hi - u):
                     put(u, y + 2, v, f"{style.window}[{a}=true,{b}=true]")
     return {"ridge_y": ridge_y, "eaves": (lo, hi), "ends": ends}
+
+
+_RIGHT = {"north": "east", "east": "south", "south": "west", "west": "north"}   # of someone facing that way
+
+
+def hipped(c: Canvas, x1: int, z1: int, x2: int, z2: int, y: int, style: Style, overhang: int = 1) -> dict:
+    """A hipped roof over the box x1..x2 / z1..z2, starting at y = the height of the walls' top ring: sloping
+    up from all four sides at 45 degrees, eaves `overhang` out, the hips (where two slopes meet) in the trim
+    wood, a ridge beam with a cap on top (a point over a square box). No gables. Returns the top height."""
+    lx, hx, lz, hz = x1 - overhang, x2 + overhang, z1 - overhang, z2 + overhang
+    peak = min(hx - lx, hz - lz) // 2
+    long_axis = "x" if hx - lx >= hz - lz else "z"
+    for x in range(lx, hx + 1):
+        for z in range(lz, hz + 1):
+            d = {"west": x - lx, "east": hx - x, "north": z - lz, "south": hz - z}
+            level = min(d.values())
+            nearest = [s for s in SIDES if d[s] == level]
+            yy = y + level
+            if level == peak and len(nearest) == 4:     # the point of a square roof: just the cap
+                c.put(x, yy, z, f"{style.ridge}[type=bottom]")
+                continue
+            if level == peak and any(OPPOSITE[s] in nearest for s in nearest):   # on the ridge line
+                c.put(x, yy, z, _log(style, long_axis))
+                c.put(x, yy + 1, z, f"{style.ridge}[type=bottom]")
+                continue
+            if len(nearest) == 1:
+                c.put(x, yy, z, _stairs(style.roof, OPPOSITE[nearest[0]]))
+            else:                                       # a hip: an outer corner stair, high towards the middle
+                a, b = sorted(nearest, key=lambda s: s not in ("north", "south"))
+                facing, other = OPPOSITE[a], OPPOSITE[b]
+                shape = "outer_right" if _RIGHT[facing] == other else "outer_left"
+                c.put(x, yy, z, f"{style.roof_trim}_stairs[facing={facing},half=bottom,shape={shape}]")
+            if level == peak:                           # an even span: close the top with a slab
+                c.put(x, yy + 1, z, f"{style.ridge}[type=bottom]")
+    return {"top_y": y + peak + 1}
+
+
+def flat(c: Canvas, x1: int, z1: int, x2: int, z2: int, y: int, style: Style) -> dict:
+    """A flat roof: the top ring at y is the deck; a parapet one block high round the edge, in the gable
+    material, with the corners a block higher. Returns the top height."""
+    for side in SIDES:
+        for x, z in wall_cells(x1, z1, x2, z2, side):
+            c.put(x, y + 1, z, style.gable)
+    for x in (x1, x2):
+        for z in (z1, z2):
+            c.put(x, y + 2, z, style.corner or style.gable)
+    return {"top_y": y + 2}
 
 
 def lean_to(c: Canvas, x1: int, z1: int, x2: int, z2: int, y: int, down: str, style: Style,
@@ -261,48 +346,7 @@ def ladder(c: Canvas, x: int, z: int, facing: str, y1: int, y2: int) -> None:
 
 def furnish(c: Canvas, x1: int, z1: int, x2: int, z2: int, floor_y: int, style: Style, room: str,
             keep_clear: set[tuple[int, int]] = frozenset()) -> list[str]:
-    """Furniture along the walls of a room (x1..x2 / z1..z2 = the inside, floor at floor_y), never on a
-    cell in keep_clear (the way from the door, the ladder). room: "living" (table and chairs, workbench,
-    furnace, barrels) or "bedroom" (bed, chest, bookshelf). A lantern hangs from the middle of the ceiling."""
-    y = floor_y + 1
-    wood = style.floor.removesuffix("_planks")
-    free = lambda x, z: (x, z) not in keep_clear and c.get(x, y, z) in (None, "minecraft:air")
-    placed = []
-
-    def put(x, z, st, what):
-        if x1 <= x <= x2 and z1 <= z <= z2 and free(x, z):
-            c.put(x, y, z, st)
-            placed.append(what)
-            return True
-        return False
-
-    if room == "living":
-        # along the back (north) wall, from the east end: furnace, workbench, barrels
-        row = [("furnace[facing=south,lit=false]", "furnace"), ("crafting_table", "workbench"),
-               ("barrel[facing=up,open=false]", "barrel"), ("barrel[facing=up,open=false]", "barrel")]
-        x = x2
-        for st, what in row:
-            while x >= x1 and not free(x, z1):
-                x -= 1
-            if x < x1:
-                break
-            put(x, z1, st, what)
-            x -= 1
-        # a table with a chair either side, against the west wall in the middle
-        zc = (z1 + z2) // 2
-        if put(x1, zc, f"{wood}_fence", "table"):
-            c.put(x1, y + 1, zc, f"{wood}_pressure_plate")
-            put(x1, zc - 1, _stairs(wood, "north"), "chair")
-            put(x1, zc + 1, _stairs(wood, "south"), "chair")
-        put(x2, z2, "barrel[facing=up,open=false]", "barrel")
-    elif room == "bedroom":
-        # the bed against the back (north) wall at the east end, head to the wall; a chest beside it
-        if free(x2, z1) and free(x2, z1 + 1):
-            c.put(x2, y, z1, "red_bed[facing=north,part=head,occupied=false]")
-            c.put(x2, y, z1 + 1, "red_bed[facing=north,part=foot,occupied=false]")
-            placed.append("bed")
-        put(x2 - 1, z1, "chest[facing=south,type=single,waterlogged=false]", "chest")
-        put(x2, z2, "bookshelf", "bookshelf")
-        put(x2 - 1, z2, "barrel[facing=up,open=false]", "barrel")
-    c.put((x1 + x2) // 2, floor_y + 3, (z1 + z2) // 2, f"{style.light}[hanging=true]")
-    return placed
+    """Furniture for a room (x1..x2 / z1..z2 = the inside, floor at floor_y), never on a cell in keep_clear.
+    room: any of rooms.ROOMS (living, bedroom, kitchen, bakery, shop, ...). A lantern hangs in the middle."""
+    from .rooms import furnish as furnish_room
+    return furnish_room(c, x1, z1, x2, z2, floor_y, style, room, keep_clear)

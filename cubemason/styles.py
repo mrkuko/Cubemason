@@ -32,6 +32,23 @@ class Style:
     chimney: str               # chimney stone
     light: str                 # lantern id
     path: str                  # the path to the door
+    # construction: how the building is put together, not only what it is made of
+    ground_walls: str = "stone"     # wall kind of the ground floor: timber, stone, log, plaster or brick
+    upper_walls: str = "timber"     # wall kind of the floors above
+    roof_shape: str = "gable"       # the default roof: gable, hipped, flat or lean_to
+    corner: str | None = None       # corner blocks of stone, plaster and brick walls (None: timber posts)
+    beam: str | None = None         # the band at each floor level round the outside (None: timber beams)
+
+
+#: Wall kinds a style (or a plan) can use, with how they look.
+WALL_KINDS = {
+    "timber": "a timber frame: posts every few blocks, the style's infill between",
+    "stone": "the style's stone, corners as the style has them",
+    "log": "a log cabin: logs lying along the walls, crossed at the corners",
+    "plaster": "the style's infill as a smooth wall, corners as the style has them",
+    "brick": "the style's stone with quoins: corner blocks alternating with the wall",
+}
+ROOF_SHAPES = ("gable", "hipped", "flat", "lean_to")
 
 
 _SPRUCE = Style(
@@ -71,9 +88,48 @@ STYLES: dict[str, Style] = {
         stone="stone_bricks*5,cobblestone*3,cracked_stone_bricks*1,mossy_stone_bricks*1"),
     "stone": replace(
         _SPRUCE, name="stone",
-        description="a stone cottage: stone ground floor, upper floors framed in spruce with stone infill, "
-                    "spruce roof",
-        infill="cobblestone*5,stone_bricks*3,andesite*1,mossy_cobblestone*1"),
+        description="a stone cottage: stone walls on every storey with spruce corner posts, spruce roof",
+        infill="cobblestone*5,stone_bricks*3,andesite*1,mossy_cobblestone*1", upper_walls="stone"),
+    "log_cabin": replace(
+        _SPRUCE, name="log_cabin",
+        description="a log cabin: spruce logs crossed at the corners on a cobblestone plinth, spruce roof",
+        log="spruce_log", floor="spruce_planks", ground_walls="log", upper_walls="log",
+        foundation="cobblestone*6,mossy_cobblestone*3,andesite*1", gable="stripped_spruce_log[axis=y]",
+        roof="spruce", roof_trim="dark_oak", ridge="dark_oak_slab", path="coarse_dirt*3,dirt_path*3,gravel*2"),
+    "brick": replace(
+        _SPRUCE, name="brick",
+        description="a brick town house: brick walls with stone quoins, dark slate hipped roof",
+        stone="bricks*9,mud_bricks*1", infill="bricks", corner="stone_bricks", beam="bricks",
+        foundation="stone_bricks*6,polished_andesite*3,cracked_stone_bricks*1", ground_walls="brick",
+        upper_walls="brick", roof_shape="hipped", log="dark_oak_log", floor="dark_oak_planks",
+        roof="deepslate_tile", roof_trim="polished_deepslate", ridge="polished_deepslate_slab",
+        gable="bricks", shutter="dark_oak_trapdoor", door="dark_oak_door",
+        chimney="bricks*5,stone_bricks*1", path="stone_bricks*4,cobblestone*2,andesite*2"),
+    "desert": replace(
+        _SPRUCE, name="desert",
+        description="a desert house: smooth sandstone walls and flat roofs with a parapet, jungle wood",
+        stone="smooth_sandstone*6,sandstone*3,cut_sandstone*1", infill="smooth_sandstone*7,sandstone*3",
+        corner="cut_sandstone", beam="cut_sandstone", ground_walls="plaster", upper_walls="plaster",
+        roof_shape="flat", foundation="sandstone*5,smooth_sandstone*3,cut_sandstone*2",
+        log="stripped_jungle_log", floor="smooth_sandstone", roof="sandstone", roof_trim="smooth_sandstone",
+        ridge="smooth_sandstone_slab", gable="smooth_sandstone", shutter="jungle_trapdoor",
+        door="jungle_door", chimney="sandstone*3,cut_sandstone*1", path="sand*3,sandstone*2,smooth_sandstone*1"),
+    "mediterranean": replace(
+        _SPRUCE, name="mediterranean",
+        description="a Mediterranean villa: white plaster walls, stripped oak beams, red tile hipped roof, "
+                    "teal shutters",
+        stone="calcite*6,white_concrete_powder*3,diorite*1", infill="calcite*7,white_concrete_powder*3",
+        corner="calcite", ground_walls="plaster", upper_walls="plaster", roof_shape="hipped",
+        foundation="stone_bricks*5,smooth_stone*3,andesite*2", log="stripped_oak_log", floor="oak_planks",
+        roof="brick", roof_trim="mud_brick", ridge="mud_brick_slab", gable="calcite",
+        shutter="warped_trapdoor", door="oak_door", chimney="calcite*3,bricks*1",
+        path="smooth_stone*3,gravel*2,stone_bricks*1"),
+    "barn": replace(
+        _SPRUCE, name="barn",
+        description="a farm barn: plank walls between spruce posts on a stone plinth, dark oak roof",
+        infill="spruce_planks*5,stripped_spruce_log[axis=y]*1", ground_walls="timber", upper_walls="timber",
+        floor="spruce_planks", roof="dark_oak", roof_trim="spruce", gable="spruce_planks",
+        path="coarse_dirt*3,dirt_path*3,gravel*2"),
 }
 
 

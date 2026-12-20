@@ -31,9 +31,13 @@ Houses
 - Only for what house's options don't cover (an extra window, another door, furniture in a room), use the
   parts (window, door, chimney, storey, roof, furnish) at the coordinates house returned; undo a part if it
   went wrong. Every part takes the same style names.
-- For a building house cannot make (an L or T shape, a house with a wing, a lean-to shed or kitchen, a hall
-  with side rooms), use `building` with a plan of masses instead: one call, then render it and read its
-  notes. To change it, edit the plan and call building again with the same name.
+- For anything else, use `building`: a plan of masses (size, storeys, walls, roof, rooms) and features round
+  them (fields, pens, a well, haystacks, woodpiles, gardens). It does farms, bakeries, smithies, taverns,
+  town houses, villas, desert houses, cabins, and any mix: choose styles, wall kinds, roofs and room types
+  from list_styles. list_presets gives ready plans; build one with preset=..., or better, take its plan
+  (list_presets with the name) and change it to fit the request: sizes, style, rooms, extra wings, fields.
+  Make each building your own design, not the same preset every time. One call, then render it and read
+  its notes; to change it, edit the plan and call building again with the same name.
 - When a message starts with "(Context: ...)", the user built that structure in the Build panel: it is open
   and finished; work on it, don't rebuild it unless asked.
 

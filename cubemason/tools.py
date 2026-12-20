@@ -13,8 +13,11 @@ from mcstructure_mcp.structure import DATA_VERSIONS
 from . import parts, streets
 from .core import Canvas
 from .house import build_house
-from .plan import MASS_FIELDS, build_plan
-from .styles import STREET_STYLES, STYLES, get_style
+from .plan import FEATURE_FIELDS, MASS_FIELDS, build_plan
+from .presets import PRESETS
+from .rooms import ROOMS
+from . import yard
+from .styles import ROOF_SHAPES, STREET_STYLES, STYLES, WALL_KINDS, get_style
 
 Side = Literal["north", "east", "south", "west"]
 # Built from the registries so a style or version added there (or loaded from CUBEMASON_STYLES) shows up in
@@ -22,6 +25,9 @@ Side = Literal["north", "east", "south", "west"]
 StyleName = Literal[tuple(STYLES)]  # type: ignore[valid-type]
 StreetStyleName = Literal[tuple(STREET_STYLES)]  # type: ignore[valid-type]
 McVersion = Literal[tuple(DATA_VERSIONS)]  # type: ignore[valid-type]
+WallKind = Literal[tuple(WALL_KINDS)]  # type: ignore[valid-type]
+RoomName = Literal[tuple(ROOMS)]  # type: ignore[valid-type]
+PresetName = Literal[tuple(PRESETS)]  # type: ignore[valid-type]
 
 
 def _canvas(name: str, seed: int) -> Canvas:
@@ -31,10 +37,17 @@ def _canvas(name: str, seed: int) -> Canvas:
 
 
 def list_styles() -> str:
-    """The styles every Cubemason part accepts, with what they look like: house styles (house and its parts)
-    and street styles (street, junction, street_end, lamp, planter)."""
-    return "\n".join(["House styles:"] + [f"  {n}: {s.description}" for n, s in STYLES.items()] +
-                     ["Street styles:"] + [f"  {n}: {s.description}" for n, s in STREET_STYLES.items()])
+    """Everything a design can be made of: house styles (with their walls and roof), wall kinds, roof shapes,
+    room types, yard features, and street styles (for street, junction, street_end, lamp, planter)."""
+    return "\n".join(
+        ["House styles:"] + [f"  {n}: {s.description} (walls {s.ground_walls}/{s.upper_walls}, roof "
+                             f"{s.roof_shape})" for n, s in STYLES.items()] +
+        ["Wall kinds (a mass's walls):"] + [f"  {n}: {d}" for n, d in WALL_KINDS.items()] +
+        ["Roofs: " + ", ".join(ROOF_SHAPES)] +
+        ["Room types (a mass's rooms):"] + [f"  {n}: {r['description']}" for n, r in ROOMS.items()] +
+        ["Yard features (building's features):"] + [f"  {n}: {f[2]} (default {f[0]} x {f[1]})"
+                                                    for n, f in yard.FEATURES.items()] +
+        ["Street styles:"] + [f"  {n}: {s.description}" for n, s in STREET_STYLES.items()])
 
 
 def house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, style: StyleName = "spruce",
@@ -57,30 +70,59 @@ def house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, style: St
     return json.dumps(info)
 
 
-def building(name: str, masses: list[dict], style: StyleName = "spruce", chimney: bool = True, seed: int = 0,
-             minecraft_version: McVersion = "26.3") -> str:
-    # The docstring is set below from plan.MASS_FIELDS, so the fields it lists are the ones accepted.
-    s, info = build_plan(name, masses, style, chimney, seed, minecraft_version)
+def building(name: str, masses: list[dict] | None = None, features: list[dict] | None = None,
+             preset: PresetName | None = None, style: StyleName | None = None, chimney: bool = True,
+             seed: int = 0, minecraft_version: McVersion = "26.3") -> str:
+    # The docstring is set below from plan.MASS_FIELDS / FEATURE_FIELDS, so what it lists is what is accepted.
+    if preset:
+        p = PRESETS[preset]
+        masses = masses or p["masses"]
+        features = p["features"] if features is None else features
+        style = style or p["style"]
+    if not masses:
+        raise ValueError("Give masses (a plan), or a preset (list_presets).")
+    s, info = build_plan(name, masses, style or "spruce", chimney, seed, minecraft_version, features)
     if name in base.STRUCTURES:
         info["notes"].append(f"replaced the previous structure '{name}' (not undoable)")
     base.STRUCTURES[name] = s
     return json.dumps(info)
 
 
-building.__doc__ = """Build a building of several masses (blocks of building) from a plan, as a new structure `name`
-(an open structure of that name is replaced, not undoable). Use it for anything house cannot do: an L or T
-shape, a house with a wing, a lean-to shed or kitchen, a hall with side rooms. You design (which masses, how
-big, how tall, which roof, where they attach); it builds every mass properly, lowest first so taller ones
-close the joins, cuts doorways between masses and adds windows, doors, a chimney, ladders and furniture where
-nothing is in the way. masses: a list of objects, the first standing on its own, each later one usually
-attached to an earlier one, sharing that wall (its size counts the shared wall). Fields, all optional:
-""" + "\n".join(f"  {k} (default {v[0]}): {v[1]}" for k, v in MASS_FIELDS.items()) + """
-Example: [{"id": "main", "width": 11, "depth": 7, "storeys": 2},
-          {"id": "wing", "attach_to": "main", "side": "south", "align": "end", "width": 5, "depth": 6},
-          {"id": "shed", "attach_to": "main", "side": "west", "width": 4, "depth": 5, "roof": "lean_to"}]
-Attached masses look best lower than their host: a 1-storey wing on a 2-storey house, or a lean_to. Returns
-every mass's walls, floors and roof height, the doors, doorways and chimneys, and notes on anything that will
-look rough: read the notes, change the plan and call building again with the same name."""
+def _fields(fields: dict) -> str:
+    return "\n".join(f"  {k} (default {v[0]}): {v[1]}" for k, v in fields.items())
+
+
+building.__doc__ = """Build any building, or a whole farm or yard, from a plan, as a new structure `name` (an open
+structure of that name is replaced, not undoable). You design: the masses (blocks of building: size, storeys,
+walls, roof, rooms), how they attach, and the features round them (fields, pens, a well...). It builds
+everything properly: masses lowest first so taller ones close the joins, doorways between masses, floors
+divided into rooms with partition walls, furniture per room type, windows, doors, chimneys and ladders where
+nothing is in the way. preset: start from a ready plan (list_presets shows them with their full plan to copy
+and change); masses / features given with a preset replace the preset's. style: the building's style
+(list_styles; it also decides walls and roof unless a mass says otherwise), each mass can have its own.
+masses: a list of objects, the first standing on its own, each later one attached to an earlier one, sharing
+that wall (its size counts the shared wall), or standing apart at x, z. Mass fields, all optional:
+""" + _fields(MASS_FIELDS) + """
+features: a list of objects next to a mass or an earlier feature. Feature fields:
+""" + _fields(FEATURE_FIELDS) + """
+Example: masses [{"id": "main", "width": 11, "depth": 7, "storeys": 2, "rooms": [["shop", "bakery"], "bedroom"]},
+                 {"id": "shed", "attach_to": "main", "side": "west", "width": 5, "depth": 5, "roof": "lean_to"}],
+         features [{"type": "field", "attach_to": "main", "side": "east", "width": 9, "depth": 9, "crop": "wheat"}]
+Mix styles, wall kinds and roofs freely: a stone ground floor with a timber top, a brick house with a timber
+barn, a flat-roofed wing on a hipped house. Attached masses look best lower than their host. Returns every
+mass's walls, floors and roof height, the rooms, doors, doorways, chimneys and features, and notes on anything
+that will look rough: read the notes, change the plan and call building again with the same name."""
+
+
+def list_presets(name: str = "") -> str:
+    """Ready building plans (farm, bakery, smithy, town house, tavern, villa, desert house, log cabin,
+    cottage). Without a name: what each is. With a name: its full plan (style, masses, features) as JSON, to
+    build with building(preset=...) or to copy, change and pass to building(masses=..., features=...)."""
+    if name:
+        if name not in PRESETS:
+            raise ValueError(f"Unknown preset {name!r}. Presets: {', '.join(PRESETS)}")
+        return json.dumps(PRESETS[name])
+    return "\n".join(f"{n}: {p['description']} (style {p['style']})" for n, p in PRESETS.items())
 
 
 def foundation(name: str, x1: int, z1: int, x2: int, z2: int, y: int = 0, style: StyleName = "spruce",
@@ -92,12 +134,12 @@ def foundation(name: str, x1: int, z1: int, x2: int, z2: int, y: int = 0, style:
 
 
 def storey(name: str, x1: int, z1: int, x2: int, z2: int, floor_y: int, height: int = 4,
-           kind: Literal["timber", "stone"] = "timber", style: StyleName = "spruce", spacing: int = 4,
+           kind: WallKind = "timber", style: StyleName = "spruce", spacing: int = 4,
            own_floor: bool = True, seed: int = 0) -> str:
     """One storey with box x1..x2 / z1..z2 (the outside of its walls) standing on floor_y: walls from
     floor_y+1 to floor_y+height-1, and at floor_y+height a top ring (beams round the edge, planks inside:
-    the ceiling and the next floor). kind "timber": posts every `spacing` blocks with the style's infill;
-    "stone": stone walls with timber corner posts. own_floor: also lay its floor at floor_y (beams and planks;
+    the ceiling and the next floor). kind: timber (posts every `spacing` blocks, the style's infill), stone,
+    log, plaster or brick (see list_styles). own_floor: also lay its floor at floor_y (beams and planks;
     use False on a foundation). For an overhang, make an upper storey's box one bigger on that side and add
     corbels under it with set_blocks if wanted. The room inside is cleared to air."""
     c = _canvas(name, seed)
@@ -149,10 +191,10 @@ def chimney(name: str, x: int, z: int, outward: Side, top_y: int, shoulder_y: in
 
 
 def furnish(name: str, x1: int, z1: int, x2: int, z2: int, floor_y: int,
-            room: Literal["living", "bedroom"] = "living", style: StyleName = "spruce", seed: int = 0) -> str:
-    """Furniture along the walls of a room: x1..x2 / z1..z2 = the free space inside, floor at floor_y.
-    living: furnace, workbench, barrels, a table with chairs; bedroom: bed, chest, bookshelf. A lantern hangs
-    from the middle. Only empty positions are used, so walls and doors stay as they are."""
+            room: RoomName = "living", style: StyleName = "spruce", seed: int = 0) -> str:
+    """Furnish a room: x1..x2 / z1..z2 = the free space inside its walls, floor at floor_y. room: a room type
+    (list_styles: living, bedroom, kitchen, bakery, shop, storage, workshop, library, dining, tavern, barn,
+    stable). A lantern hangs from the middle. Only empty positions are used, so walls and doors stay."""
     c = _canvas(name, seed)
     got = parts.furnish(c, x1, z1, x2, z2, floor_y, get_style(style), room)
     return "Furnished: " + (", ".join(got) or "nothing fitted")
@@ -209,7 +251,7 @@ def planter(name: str = "planter", radius: float = 2.6, style: StreetStyleName =
 
 
 #: Every Cubemason tool, in the order an assistant should meet them.
-TOOLS = [house, building, list_styles, foundation, storey, roof, window, door, chimney, furnish,
+TOOLS = [house, building, list_presets, list_styles, foundation, storey, roof, window, door, chimney, furnish,
          street, junction, street_end, lamp, planter]
 #: The ones that change blocks.
 MUTATING = {"house", "building", "foundation", "storey", "roof", "window", "door", "chimney", "furnish",
