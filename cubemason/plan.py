@@ -357,9 +357,10 @@ def _layout(masses: list[Mass], feats: list[Feature], notes: list[str]) -> None:
         m.top_y = _roof_top(m, notes)
     for m in masses:
         if m.host and m.top_y >= m.host.plate:
+            other = " or ".join(r for r in ("lean_to", "flat") if r != m.roof)
             notes.append(f"{m.id}: its roof (top y {m.top_y}) reaches {m.host.id}'s eaves (y {m.host.plate}), "
                          f"so the join will be rough; make {m.id} lower or narrower, give {m.host.id} more "
-                         "storeys, or use a lean_to or flat roof")
+                         f"storeys, or use a {other} roof")
 
 
 def _blocked(masses: list[Mass], m: Mass, x: int, y: int, z: int) -> bool:
