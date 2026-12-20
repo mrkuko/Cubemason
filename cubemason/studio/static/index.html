@@ -339,6 +339,7 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
       <div class="actions">
         <button id="buildBtn" class="primary">Build</button>
         <button id="variantBtn" title="Same house, another variant of the block mixes">New variant</button>
+        <label class="check" id="bpModeHere" title="See and edit a blueprint of each floor first, then build it in 3D"><input type="checkbox" id="bpMode2"> Blueprint mode</label>
       </div>
       <div id="buildMsg"></div>
     </div>
@@ -1467,10 +1468,13 @@ function applyMode() {
   localStorage.setItem("cubemason.blueprintMode", on ? "1" : "0");
   $("modes").style.display = on ? "" : "none";
   $("buildBtn").textContent = on && kind === "building" ? "Lay out blueprint" : "Build";
+  $("bpMode2").checked = on;                              // the same switch, also beside the Build button
+  $("bpModeHere").style.display = kind === "building" ? "" : "none";
   if (!on) showView("3d");
 }
 $("bpMode").checked = localStorage.getItem("cubemason.blueprintMode") === "1";
 $("bpMode").onchange = applyMode;
+$("bpMode2").onchange = () => { $("bpMode").checked = $("bpMode2").checked; applyMode(); };
 document.querySelectorAll(".kinds .seg button").forEach(b => b.addEventListener("click", applyMode));
 fillAdd();
 applyMode();
