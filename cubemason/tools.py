@@ -53,7 +53,8 @@ def list_styles() -> str:
 def house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, style: StyleName = "spruce",
           ridge: Literal["auto", "x", "z"] = "auto", jetty: bool = True,
           chimney: Literal["auto", "north", "east", "south", "west", "none"] = "auto", seed: int = 0,
-          minecraft_version: McVersion = "26.3") -> str:
+          minecraft_version: McVersion = "26.3", plot_width: int = 0, plot_depth: int = 0,
+          anchor: Literal["front", "centre", "back"] = "front") -> str:
     """Build a complete medieval house in one call, as a new structure `name` (an open structure of that
     name is replaced and cannot be brought back with undo: use a new name to keep it): stone foundation and ground floor, timber-framed upper floors, gable roof with trim and ridge, windows with
     shutters and sills, a framed front door with a hood, lantern and path, an outside chimney, furniture and
@@ -61,9 +62,17 @@ def house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, style: St
     each 5-15. storeys 1-3. ridge: the direction the roof ridge runs ("auto" = along the longer side; "z" with
     a narrow house turns the gable to the street). jetty: upper floors overhang by one block on the long
     sides. chimney: which wall it stands against ("auto" = a gable end). seed: varies the block mixes.
+    plot_width x plot_depth: the size of the whole structure, the house's plot (0 = just big enough); anchor:
+    where the house stands on it, "front" (by the south edge, so the door stays in the same place for any
+    house size), "centre" or "back"; the path runs from the door to the plot's south edge. A plot too small
+    is refused with the smallest size that fits.
     Returns where everything went (walls, floor heights, door, windows, ridge), for changes afterwards."""
     width, depth = max(5, min(15, width)), max(5, min(15, depth))
-    s, info = build_house(name, width, depth, storeys, style, ridge, jetty, chimney, seed, minecraft_version)
+    plot = (plot_width, plot_depth) if plot_width or plot_depth else None
+    if plot and not (plot_width and plot_depth):
+        raise ValueError("Give both plot_width and plot_depth, or neither.")
+    s, info = build_house(name, width, depth, storeys, style, ridge, jetty, chimney, seed, minecraft_version,
+                          plot, anchor)
     if name in base.STRUCTURES:
         info["notes"].append(f"replaced the previous structure '{name}' (not undoable)")
     base.STRUCTURES[name] = s

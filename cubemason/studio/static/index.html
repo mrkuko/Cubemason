@@ -240,6 +240,21 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
         </label>
       </div>
       <label class="check"><input type="checkbox" id="bJetty" checked> Upper floors overhang</label>
+      <div class="grid2">
+        <label>Plot width (x, 0 = fit)
+          <input id="bPlotW" type="number" min="0" max="48" value="0">
+        </label>
+        <label>Plot depth (z, 0 = fit)
+          <input id="bPlotD" type="number" min="0" max="48" value="0">
+        </label>
+      </div>
+      <label>On the plot
+        <select id="bAnchor">
+          <option value="front">at the front (the door stays put for any house size)</option>
+          <option value="centre">in the middle</option>
+          <option value="back">at the back</option>
+        </select>
+      </label>
       </div>
       <label>Variant (seed)
         <input id="bSeed" type="number" min="0" value="0">
@@ -482,7 +497,8 @@ function buildBody() {
   const body = { kind, name: $("bName").value, seed: +$("bSeed").value };
   if (kind === "house") Object.assign(body, {
     width: +$("bWidth").value, depth: +$("bDepth").value, storeys, style,
-    ridge: $("bRidge").value, chimney: $("bChimney").value, jetty: $("bJetty").checked });
+    ridge: $("bRidge").value, chimney: $("bChimney").value, jetty: $("bJetty").checked,
+    plot_width: +$("bPlotW").value, plot_depth: +$("bPlotD").value, anchor: $("bAnchor").value });
   else body.style = streetStyle;
   if (kind === "street") Object.assign(body, { length: +$("sLength").value, width: +$("sWidth").value });
   if (kind === "junction") Object.assign(body, {

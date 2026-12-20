@@ -115,7 +115,7 @@ python examples/preview_plan.py PLAN.json OUT_DIR
 
 | Tool | Description |
 |---|---|
-| `house` | A complete house: foundation, stone ground floor, timber upper floors (overhanging the long sides), gable roof, windows, door, chimney, furniture and ladders. Returns the positions of every element. |
+| `house` | A complete house: foundation, stone ground floor, timber upper floors (overhanging the long sides), gable roof, windows, door, chimney, furniture and ladders. Optionally on a plot of a given size (see below). Returns the positions of every element. |
 | `building` | Any building, farm or yard from a plan: masses with their walls, roofs and rooms, and features round them (fields, pens, a well...). See below. |
 | `list_presets` | Ready plans (farm, bakery, smithy, town house, tavern, villa, desert house, log cabin, cottage), each with its full plan to copy and change. |
 | `list_styles` | Everything a design can use: house styles, wall kinds, roof shapes, room types, yard features, street styles. |
@@ -126,6 +126,12 @@ python examples/preview_plan.py PLAN.json OUT_DIR
 | `door` | Door with log frame, stair hood, hanging lantern and path. |
 | `chimney` | Outside chimney, 3 wide at the base, stepping in to a 1-wide stack topped with a smoking campfire. |
 | `furnish` | Furniture for a room of any room type (living, bedroom, kitchen, bakery, shop, storage, workshop, library, dining, tavern, barn, stable), plus a lantern. |
+
+**Plots:** `house` takes `plot_width` x `plot_depth`, the size of the whole structure, and `anchor`, where
+the house stands on it: `front` (by the south edge), `centre` or `back`, always centred east-west. The path
+runs from the door to the plot's south edge. With `front` the door stays in the same place for any house
+size or number of storeys (keep the width odd), so differently sized houses on one plot size line up, e.g.
+as stages of a building that grows. A plot too small is refused with the smallest size that fits.
 
 **Coordinates:** x = east, y = up, z = south. Walls are given as a box `x1..x2 / z1..z2` (their outside
 faces). A storey stands on `floor_y`; its walls occupy `floor_y+1 .. floor_y+3` and its beam ring is at

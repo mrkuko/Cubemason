@@ -46,7 +46,8 @@ _render_cache: dict = {}
 #: What the Build panel can make: kind -> (tool, the form fields it takes and their types)
 KINDS = {
     "house": (tools.house, {"width": int, "depth": int, "storeys": int, "style": str, "ridge": str,
-                            "jetty": bool, "chimney": str, "seed": int}),
+                            "jetty": bool, "chimney": str, "seed": int, "plot_width": int, "plot_depth": int,
+                            "anchor": str}),
     "street": (tools.street, {"length": int, "width": int, "style": str, "seed": int}),
     "junction": (tools.junction, {"exits": str, "radius": int, "shape": str, "width": int, "style": str,
                                   "seed": int}),

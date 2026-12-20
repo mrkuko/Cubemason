@@ -5,7 +5,7 @@ from __future__ import annotations
 from mcstructure_mcp.structure import DATA_VERSIONS, Structure
 
 from . import parts
-from .core import DIRS, Canvas, wall_cells
+from .core import DIRS, Canvas, place_on_plot, wall_cells
 from .styles import Style, get_style
 
 STOREY_HEIGHT = 4          # 3 blocks of room + the beam/floor layer
@@ -40,11 +40,15 @@ def _windows_on(cells: list[tuple[int, int]], posts: list[tuple[int, int]], avoi
 
 def build_house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, style: str | Style = "spruce",
                 ridge: str = "auto", jetty: bool = True, chimney: str = "auto", seed: int = 0,
-                minecraft_version: str = "26.3") -> tuple[Structure, dict]:
+                minecraft_version: str = "26.3", plot: tuple[int, int] | None = None,
+                anchor: str = "front") -> tuple[Structure, dict]:
     """Build a house as a new structure. width = x (the front faces south), depth = z, both of the ground
     floor walls. storeys 1-3. ridge "auto" runs the roof ridge along the longer side. jetty: upper storeys
     overhang the ground floor by one block on the long sides. chimney "auto" (an outside chimney on one
-    gable end), "east"/"west"/"north"/"south", or "none"."""
+    gable end), "east"/"west"/"north"/"south", or "none".
+    plot: (x, z) size of the whole structure, the house's plot; None = just big enough. anchor: where the
+    house stands on it, "front" (by the south edge; the door then stays put when the house size changes),
+    "centre" or "back"; always centred east-west. The path runs from the door to the plot's south edge."""
     st = get_style(style)
     if minecraft_version not in DATA_VERSIONS:
         raise ValueError(f"Unknown Minecraft version {minecraft_version!r}. Known: {', '.join(DATA_VERSIONS)}")
@@ -62,13 +66,15 @@ def build_house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, sty
     jet = 1 if jetty and storeys > 1 else 0
     over = 1
     m = over + jet + 2                                   # room round the walls: eaves, shutters, chimney
-    front = 3                                            # extra room in front for the path
-    x1, z1 = m, m
+    # In front: the largest margin any house needs (with an overhang) plus 3 for the path, the same for every
+    # house, so on a plot anchored at the front the door stays in one place whatever the size or storeys.
+    front = over + 1 + 2 + 3
+    x1, z1, (px, pz) = place_on_plot(width, depth, m, front, plot, anchor)
     x2, z2 = x1 + width - 1, z1 + depth - 1
     across = (depth if axis == "x" else width) + 2 * jet + 2 * over
     plate = storeys * STOREY_HEIGHT
     ridge_y = plate + (across - 1) // 2
-    size = (x2 + m + 1, ridge_y + 5, z2 + m + front + 1)
+    size = (px, ridge_y + 5, pz)
     s = Structure(size, DATA_VERSIONS[minecraft_version])
     c = Canvas(s, seed)
 
@@ -114,7 +120,7 @@ def build_house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, sty
     # door in the middle of the south side (+z), path to the front edge
     door_cells = wall_cells(x1, z1, x2, z2, "south")
     door_x, door_z = door_cells[len(door_cells) // 2]
-    parts.door(c, door_x, 1, door_z, "south", st, path=front + 1)
+    parts.door(c, door_x, 1, door_z, "south", st, path=pz - 1 - door_z)      # path to the plot's edge
     door_avoid = {(door_x + k, door_z) for k in range(-2, 3)}
 
     # windows: every wall of every storey
@@ -154,7 +160,7 @@ def build_house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, sty
             furniture[i] += parts.furnish(c, *inside, i * STOREY_HEIGHT, st, room, keep_clear=clear)
 
     summary = {
-        "name": name, "size": size, "style": st.name, "storeys": storeys,
+        "name": name, "size": size, "plot": [px, pz], "anchor": anchor, "style": st.name, "storeys": storeys,
         "walls": {"x1": x1, "z1": z1, "x2": x2, "z2": z2},
         "floors_y": [i * STOREY_HEIGHT for i in range(storeys)], "roof_plate_y": plate,
         "ridge_axis": axis, "ridge_y": r["ridge_y"], "door": {"x": door_x, "y": 1, "z": door_z},

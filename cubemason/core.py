@@ -92,3 +92,34 @@ def bay_posts(length: int, spacing: int) -> list[int]:
         return list(range(length))
     gaps = max(1, round((length - 1) / spacing))
     return sorted({round(i * (length - 1) / gaps) for i in range(gaps + 1)})
+
+
+# ------------------------------------------------------------------ plots
+ANCHORS = ("front", "centre", "back")
+
+
+def place_on_plot(width: int, depth: int, margin: int, front: int, plot: tuple[int, int] | None = None,
+                  anchor: str = "front") -> tuple[int, int, tuple[int, int]]:
+    """Where a building of width x depth (its walls) goes on its plot, the whole structure's footprint.
+
+    margin: room it needs round its walls on every side (eaves, shutters, a chimney...); front: room it needs
+    in front, on the south side where the entrance is (at least margin). Without a plot the plot is made just
+    big enough. anchor: "front" stands it as far south as it can go (its entrance then stays in the same
+    place when the building changes size: what a series of upgrades needs), "centre" in the middle, "back"
+    as far north as it can go; it is always centred east-west.
+
+    Returns (x1, z1, (plot_width, plot_depth)), x1 / z1 being the walls' north-west corner. Raises ValueError,
+    naming the smallest plot that would do, if it doesn't fit."""
+    if anchor not in ANCHORS:
+        raise ValueError(f"anchor must be one of {', '.join(ANCHORS)}")
+    front = max(front, margin)
+    need = (width + 2 * margin, depth + margin + front)
+    if plot is None:
+        return margin, margin, need
+    px, pz = plot
+    if px < need[0] or pz < need[1]:
+        raise ValueError(f"A {width} x {depth} building needs a plot of at least {need[0]} x {need[1]} "
+                         f"(it was given {px} x {pz}).")
+    x1 = (px - width) // 2
+    z1 = {"front": pz - front - depth, "back": margin, "centre": margin + (pz - need[1]) // 2}[anchor]
+    return x1, z1, (px, pz)
