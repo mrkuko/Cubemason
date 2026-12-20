@@ -134,6 +134,40 @@ details summary { cursor: pointer; font-size: 12.5px; color: var(--dim); }
 #info a.off { color: var(--dim); pointer-events: none; }
 #info select { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; font-size: 12px; max-width: 220px; }
 
+/* blueprint */
+#bp { position: absolute; inset: 0; display: none; flex-direction: column; background: #163f7a; }
+#bp.on { display: flex; }
+#bpSvg { flex: 1; width: 100%; min-height: 0; touch-action: none; user-select: none; }
+#bpSvg .drag { cursor: grab; }
+#bpSvg .drag:hover > .hl { stroke: #ffe28a; }
+#bpSvg .dragging { cursor: grabbing; opacity: .85; }
+#bpBanner { display: none; gap: 8px; align-items: center; flex-wrap: wrap; padding: 9px 12px; background: #0f2f5e;
+  border-bottom: 1px solid #3c6db3; color: #eaf2ff; font-size: 13px; }
+#bpBanner.on { display: flex; }
+#bpBanner b { color: #ffe28a; }
+#bpBanner input { flex: 1; min-width: 160px; background: #0b2446; border: 1px solid #3c6db3; border-radius: 7px;
+  padding: 6px 9px; color: #eaf2ff; }
+#bpBanner button { background: #1d4f91; border-color: #3c6db3; color: #eaf2ff; }
+#bpBanner button.primary { background: #e0964f; border-color: #e0964f; color: #10223f; }
+#bpMsg { position: absolute; left: 12px; bottom: 10px; right: 12px; color: #ffe28a;
+  font: 12px/1.4 Consolas, "Courier New", monospace; pointer-events: none; text-shadow: 0 0 3px #0b2446; }
+#bpTabs button { padding: 7px 11px; }
+#bpBar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 7px 10px; background: #12376b;
+  border-bottom: 1px solid #3c6db3; font-size: 12.5px; color: #cfe0ff; }
+#bpBar button, #bpBar select { background: #1d4f91; border: 1px solid #3c6db3; color: #eaf2ff; border-radius: 7px;
+  padding: 5px 10px; font-size: 12.5px; }
+#bpBar button.primary { background: #e0964f; border-color: #e0964f; color: #10223f; }
+#bpHint { color: #ffe28a; font: 12px Consolas, "Courier New", monospace; }
+#bpInspect { position: absolute; top: 96px; right: 12px; width: 230px; display: none; flex-direction: column; gap: 7px;
+  background: rgba(10, 34, 70, .94); border: 1px solid #3c6db3; border-radius: 10px; padding: 10px; color: #eaf2ff;
+  font-size: 12px; }
+#bpInspect.on { display: flex; }
+#bpInspect b { font: 600 12px Consolas, "Courier New", monospace; letter-spacing: .5px; text-transform: uppercase; color: #ffe28a; }
+#bpInspect label { color: #a9c4ec; font-size: 11px; }
+#bpInspect input, #bpInspect select { background: #0b2446; border: 1px solid #3c6db3; border-radius: 6px; color: #eaf2ff;
+  padding: 4px 6px; font-size: 12px; }
+#bpInspect .row button { background: #1d4f91; border-color: #3c6db3; color: #eaf2ff; padding: 4px 9px; font-size: 12px; }
+#bpModeBox { font-size: 12.5px; color: var(--text); }
 dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 14px; padding: 0; width: min(520px, 94vw); }
 dialog::backdrop { background: rgba(0,0,0,.55); }
 .dlg { padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
@@ -160,6 +194,7 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
   <span id="conn" class="badge">…</span>
   <div class="spacer"></div>
   <span id="usage" class="badge" title="Tokens the AI used in this session">0 tokens</span>
+  <label class="check" id="bpModeBox" title="Prompt or plan → blueprint (each floor, editable) → you approve → 3D. Off: built straight away, as before."><input type="checkbox" id="bpMode"> Blueprint mode</label>
   <button id="settingsBtn">Settings</button>
 </header>
 
@@ -329,6 +364,7 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
           <button id="sendBtn" class="primary">Send</button>
           <button id="stopBtn" class="danger" disabled>Stop</button>
           <button id="newBtn" title="Start a new conversation (the structure stays open)">New chat</button>
+
           <span id="status" class="meta"></span>
         </div>
       </div>
@@ -337,13 +373,18 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
 
   <section id="view">
     <div id="toolbar">
+      <div class="seg" id="modes" style="display:none">
+        <button data-m="3d" class="on" title="The built structure, rendered">3D</button>
+        <button data-m="bp" title="The plan as a floor-by-floor blueprint: move buildings, yard and furniture">Blueprint</button>
+      </div>
+      <div class="seg" id="bpTabs" style="display:none"></div>
       <div class="seg" id="views">
         <button data-v="se" class="on" title="Seen from the south-east">SE</button>
         <button data-v="sw" title="Seen from the south-west">SW</button>
         <button data-v="nw" title="Seen from the north-west">NW</button>
         <button data-v="ne" title="Seen from the north-east">NE</button>
       </div>
-      <label class="check" style="font-size:12px;color:var(--dim)">Cut at height
+      <label class="check" id="cutBox" style="font-size:12px;color:var(--dim)">Cut at height
         <input id="cut" type="range" min="0" max="1" value="1" style="width:160px">
         <span id="cutVal">off</span>
       </label>
@@ -356,6 +397,27 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
         Nothing open yet.<br>Press <b>Build</b> on the left, ask the AI, or open a saved structure below.
       </div>
       <img id="preview" alt="Isometric render of the open structure">
+      <div id="bp">
+        <div id="bpBanner">
+          <span>AI proposal: <b id="bpName"></b> <span id="bpNote"></span></span>
+          <button id="bpApprove" class="primary" title="Build exactly this plan">Approve &amp; build</button>
+          <button id="bpEdit" title="Change the plan in the Build tab (then Re-lay out), or edit the blueprint here directly">Edit plan</button>
+          <input id="bpFeedback" placeholder="what to change (optional), then Regenerate">
+          <button id="bpRegen" title="Ask the AI for another design">Regenerate</button>
+          <button id="bpClose" title="Hide this bar">✕</button>
+        </div>
+        <div id="bpBar">
+          <button id="bpBuild" class="primary" title="Build exactly this blueprint in 3D">Build 3D</button>
+          <button id="bpUndo" title="Undo (Ctrl+Z)">Undo</button>
+          <button id="bpRelayout" title="Lay the plan out again (replaces the changes made here)">Re-lay out</button>
+          <button id="bpOpen" title="Load the blueprint the open structure was built from">From open</button>
+          <select id="bpAdd" title="Add something: choose, then click where it goes"></select>
+          <span id="bpHint"></span>
+        </div>
+        <svg id="bpSvg" xmlns="http://www.w3.org/2000/svg"></svg>
+        <div id="bpInspect"></div>
+        <div id="bpMsg"></div>
+      </div>
       <div id="spinner">rendering…</div>
     </div>
     <div id="info">
@@ -567,8 +629,10 @@ async function buildHouse() {
   } catch (e) { msg.className = "err"; msg.textContent = e.message; }
   finally { $("buildBtn").disabled = $("variantBtn").disabled = running; }
 }
-$("buildBtn").onclick = buildHouse;
-$("variantBtn").onclick = () => { $("bSeed").value = Math.floor(Math.random() * 10000); buildHouse(); };
+// in blueprint mode a plan is laid out as a blueprint first; everything else is built straight away
+function buildOrLayOut() { return $("bpMode").checked && kind === "building" ? layoutPlan() : buildHouse(); }
+$("buildBtn").onclick = buildOrLayOut;
+$("variantBtn").onclick = () => { $("bSeed").value = Math.floor(Math.random() * 10000); buildOrLayOut(); };
 
 // ---------------------------------------------------------------- plan editor (Building kind)
 const SIDES = ["north", "east", "south", "west"];
@@ -777,6 +841,640 @@ async function loadCatalog() {
   renderPlan();
 }
 
+// ---------------------------------------------------------------- blueprint mode
+// The blueprint is the source of truth in blueprint mode: a plan (or the AI) lays it out, it is drawn and
+// edited here, and "Build 3D" builds exactly it. Off, everything is built straight away as before.
+const DIR = { north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] };
+const OPP = { north: "south", south: "north", east: "west", west: "east" };
+const ALONG = { south: "east", north: "west", east: "north", west: "south" };       // "right", seen from outside
+const TURN = { north: "east", east: "south", south: "west", west: "north" };
+const INK = "#eef5ff", DIMINK = "#9fc0ec", PAPER = "#163f7a", HOT = "#ffe28a";
+const ABBR = { furnace: "FUR", oven: "OVN", smoker: "SMK", blast_furnace: "BLF", workbench: "WRK", barrel: "BRL",
+  barrels: "BR2", chest: "CHS", bookshelf: "BKS", lectern: "LEC", anvil: "ANV", grindstone: "GRD", smithing_table: "SMT",
+  tub: "TUB", compost: "CMP", hay: "HAY", hay_stack: "HY2", plant: "PLT", flowers: "FLW", sapling: "SAP",
+  counter: "CTR", cake_counter: "CKE" };
+const FOOT = { bed: [[0, 0], [-1, 0]] };              // cells of a piece, (forward, right) from its anchor
+let BP = null, bpView = "3d", bpFloor = "site", bpSel = null, bpTool = "", bpUndoStack = [], bpDrag = null;
+let bpVB = null, bpDirty = false, lastProposal = null, proposalName = "";
+
+function bpModeOn() { return $("bpMode").checked; }
+function clone(o) { return JSON.parse(JSON.stringify(o)); }
+function snap() { bpUndoStack.push(JSON.stringify(BP)); if (bpUndoStack.length > 60) bpUndoStack.shift(); bpDirty = true; }
+function bpNote(text, err) { $("bpMsg").textContent = text || ""; $("bpMsg").style.color = err ? "#ffb0a8" : HOT; }
+
+// ---- geometry, the same rules as construct.py
+function bld(id) { return BP.buildings.find(b => b.id === id); }
+function boxOf(b, i) {
+  const [x1, z1, x2, z2] = b.box, j = i > 0 ? (b.jetty || []) : [];
+  return [x1 - j.includes("west"), z1 - j.includes("north"), x2 + j.includes("east"), z2 + j.includes("south")];
+}
+function insideOf(b, i) { const [x1, z1, x2, z2] = boxOf(b, i); return [x1 + 1, z1 + 1, x2 - 1, z2 - 1]; }
+function wallCells(box, side) {
+  const [x1, z1, x2, z2] = box, out = [];
+  if (side === "south") for (let x = x1; x <= x2; x++) out.push([x, z2]);
+  if (side === "north") for (let x = x2; x >= x1; x--) out.push([x, z1]);
+  if (side === "east") for (let z = z2; z >= z1; z--) out.push([x2, z]);
+  if (side === "west") for (let z = z1; z <= z2; z++) out.push([x1, z]);
+  return out;
+}
+function wallSide(b, i, x, z) {
+  for (const s of ["north", "east", "south", "west"]) {
+    const c = wallCells(boxOf(b, i), s);
+    if (c.slice(1, -1).some(p => p[0] === x && p[1] === z)) return s;
+  }
+  return null;
+}
+function inBox(box, x, z) { return x >= box[0] && x <= box[2] && z >= box[1] && z <= box[3]; }
+function floorOf(i) {
+  while (BP.floors.length <= i) BP.floors.push({ index: BP.floors.length, openings: [], partitions: [], rooms: [], furniture: [] });
+  const f = BP.floors[i];
+  for (const k of ["openings", "partitions", "rooms", "furniture"]) f[k] = f[k] || [];
+  return f;
+}
+function partCells(p) {
+  const out = [];
+  for (let x = Math.min(p.x1, p.x2); x <= Math.max(p.x1, p.x2); x++)
+    for (let z = Math.min(p.z1, p.z2); z <= Math.max(p.z1, p.z2); z++) out.push([x, z]);
+  return out;
+}
+function pieceCells(p) {
+  if (p.type === "lamp") return [];
+  if (p.type === "rug") { const o = []; for (let i = 0; i < (p.w || 1); i++) for (let j = 0; j < (p.d || 1); j++) o.push([p.x + i, p.z + j]); return o; }
+  const f = DIR[p.facing || "south"], r = DIR[TURN[p.facing || "south"]];
+  return (FOOT[p.type] || [[0, 0]]).map(([fw, rt]) => [p.x + fw * f[0] + rt * r[0], p.z + fw * f[1] + rt * r[1]]);
+}
+function regions(b, i, f) {
+  // the rooms: free floor split by partitions, named by the marker inside (construct.room_regions)
+  const [x1, z1, x2, z2] = insideOf(b, i), walls = new Set();
+  for (const p of f.partitions) if (p.building === b.id) for (const [x, z] of partCells(p)) walls.add(x + "," + z);
+  const todo = new Set();
+  for (let x = x1; x <= x2; x++) for (let z = z1; z <= z2; z++) if (!walls.has(x + "," + z)) todo.add(x + "," + z);
+  const out = [];
+  while (todo.size) {
+    const start = todo.values().next().value, cells = [start], q = [start];
+    todo.delete(start);
+    while (q.length) {
+      const [x, z] = q.pop().split(",").map(Number);
+      for (const [dx, dz] of Object.values(DIR)) { const n = (x + dx) + "," + (z + dz); if (todo.has(n)) { todo.delete(n); cells.push(n); q.push(n); } }
+    }
+    const set = new Set(cells), marker = f.rooms.find(r => r.building === b.id && set.has(r.x + "," + r.z));
+    out.push({ type: marker ? marker.type : "none", marker, cells: cells.map(c => c.split(",").map(Number)) });
+  }
+  return out;
+}
+
+// ---- drawing
+function T(s) { return esc(String(s).toUpperCase()); }
+function txt(x, y, s, size, extra) {
+  return `<text x="${x}" y="${y}" font-size="${size}" fill="${INK}" text-anchor="middle" dominant-baseline="central" ` +
+    `font-family="Consolas, 'Courier New', monospace" stroke="${PAPER}" stroke-width="${size / 3.5}" paint-order="stroke" ${extra || ""}>${T(s)}</text>`;
+}
+function rect(x, y, w, h, extra) { return `<rect x="${x}" y="${y}" width="${w}" height="${h}" ${extra}/>`; }
+function dims(box, label) {
+  const [x1, z1, x2, z2] = box, w = x2 - x1 + 1, d = z2 - z1 + 1, s = `stroke="${DIMINK}" stroke-width=".05"`;
+  return `<g class="dim">` +
+    `<line x1="${x1}" y1="${z1 - 1.4}" x2="${x2 + 1}" y2="${z1 - 1.4}" ${s}/>` +
+    `<line x1="${x1}" y1="${z1 - 1.8}" x2="${x1}" y2="${z1 - 1}" ${s}/><line x1="${x2 + 1}" y1="${z1 - 1.8}" x2="${x2 + 1}" y2="${z1 - 1}" ${s}/>` +
+    txt((x1 + x2 + 1) / 2, z1 - 1.75, w + (label ? " · " + label : ""), .42, `fill="${DIMINK}"`) +
+    `<line x1="${x1 - 1.4}" y1="${z1}" x2="${x1 - 1.4}" y2="${z2 + 1}" ${s}/>` +
+    `<line x1="${x1 - 1.8}" y1="${z1}" x2="${x1 - 1}" y2="${z1}" ${s}/><line x1="${x1 - 1.8}" y1="${z2 + 1}" x2="${x1 - 1}" y2="${z2 + 1}" ${s}/>` +
+    txt(x1 - 1.75, (z1 + z2 + 1) / 2, d, .42, `fill="${DIMINK}" transform="rotate(-90 ${x1 - 1.75} ${(z1 + z2 + 1) / 2})"`) + `</g>`;
+}
+function selAttr(kind, i, extra) {
+  const on = bpSel && bpSel.kind === kind && bpSel.i === i;
+  return `data-sel="${kind}:${i}" class="drag${on ? " selected" : ""}" ${extra || ""}`;
+}
+function hl(kind, i) { return bpSel && bpSel.kind === kind && bpSel.i === i ? HOT : INK; }
+function handles(kind, i, box) {
+  if (!(bpSel && bpSel.kind === kind && bpSel.i === i)) return "";
+  const [x1, z1, x2, z2] = box, my = (z1 + z2 + 1) / 2, mx = (x1 + x2 + 1) / 2, h = (x, y, e) =>
+    `<rect data-sel="${kind}:${i}" data-edge="${e}" x="${x - .3}" y="${y - .3}" width=".6" height=".6" fill="${HOT}" style="cursor:${e === "east" || e === "west" ? "ew" : "ns"}-resize"/>`;
+  return h(x2 + 1, my, "east") + h(x1, my, "west") + h(mx, z2 + 1, "south") + h(mx, z1, "north");
+}
+
+function drawSite() {
+  let s = "";
+  BP.yard.forEach((f, i) => {
+    const [x1, z1, x2, z2] = f.type === "well" ? [f.box[0], f.box[1], f.box[0] + 2, f.box[1] + 2] : f.box;
+    const w = x2 - x1 + 1, d = z2 - z1 + 1, c = hl("yard", i);
+    let inner = "";
+    if (f.type === "field") for (let k = (w >= d ? z1 : x1) + 1.5; k < (w >= d ? z2 + 1 : x2 + 1) - 1; k += 1)
+      inner += w >= d ? `<line x1="${x1 + .6}" y1="${k}" x2="${x2 + .4}" y2="${k}" stroke="${DIMINK}" stroke-width=".04"/>`
+                      : `<line x1="${k}" y1="${z1 + .6}" x2="${k}" y2="${z2 + .4}" stroke="${DIMINK}" stroke-width=".04"/>`;
+    if (f.type === "well") inner += `<circle cx="${x1 + 1.5}" cy="${z1 + 1.5}" r="1.2" fill="none" stroke="${c}" stroke-width=".08"/><circle cx="${x1 + 1.5}" cy="${z1 + 1.5}" r=".45" fill="none" stroke="${c}" stroke-width=".06"/>`;
+    if (f.type === "haystack") inner += `<circle cx="${x1 + w / 2}" cy="${z1 + d / 2}" r="${Math.min(w, d) / 2.2}" fill="none" stroke="${c}" stroke-width=".06" stroke-dasharray=".2 .12"/>`;
+    if (f.type === "woodpile") for (let k = 0; k < w; k++) inner += `<circle cx="${x1 + k + .5}" cy="${z1 + d / 2}" r=".35" fill="none" stroke="${c}" stroke-width=".05"/>`;
+    const dash = f.type === "pen" || f.type === "garden" ? `stroke-dasharray=".35 .2"` : "";
+    s += `<g ${selAttr("yard", i)}>${rect(x1, z1, w, d, `fill="#1c4b8f" fill-opacity=".55" stroke="${c}" stroke-width=".1" ${dash}`)}${inner}` +
+      txt(x1 + w / 2, z1 + d / 2, f.type + (f.crop ? " · " + f.crop : ""), .45) + `</g>` + (f.type !== "well" ? handles("yard", i, [x1, z1, x2, z2]) : "");
+  });
+  BP.buildings.forEach((b, i) => {
+    const [x1, z1, x2, z2] = b.box, w = x2 - x1 + 1, d = z2 - z1 + 1, c = hl("building", i), top = boxOf(b, b.storeys - 1);
+    const r = b.roof || {}, cx = (x1 + x2 + 1) / 2, cz = (z1 + z2 + 1) / 2;
+    let roof = "";
+    if (r.shape === "gable") roof = r.ridge === "z" ? `<line x1="${cx}" y1="${top[1] - 1}" x2="${cx}" y2="${top[3] + 2}" stroke="${c}" stroke-width=".07" stroke-dasharray=".5 .2"/>`
+                                                    : `<line x1="${top[0] - 1}" y1="${cz}" x2="${top[2] + 2}" y2="${cz}" stroke="${c}" stroke-width=".07" stroke-dasharray=".5 .2"/>`;
+    if (r.shape === "hipped") {
+      const h = Math.min(top[2] - top[0] + 1, top[3] - top[1] + 1) / 2, a = [top[0] + h, top[1] + h], e = [top[2] + 1 - h, top[3] + 1 - h];
+      roof = `<path d="M${top[0]},${top[1]} L${a[0]},${a[1]} L${e[0]},${a[1]} L${top[2] + 1},${top[1]} M${top[0]},${top[3] + 1} L${a[0]},${e[1]} L${e[0]},${e[1]} L${top[2] + 1},${top[3] + 1} M${a[0]},${a[1]} L${a[0]},${e[1]} M${e[0]},${a[1]} L${e[0]},${e[1]}" fill="none" stroke="${c}" stroke-width=".06" stroke-dasharray=".4 .15"/>`;
+    }
+    if (r.shape === "lean_to") { const [dx, dz] = DIR[r.slope || "south"]; roof = `<line x1="${cx - dx * w / 3}" y1="${cz - dz * d / 3}" x2="${cx + dx * w / 3}" y2="${cz + dz * d / 3}" stroke="${c}" stroke-width=".08" marker-end="url(#arrow)"/>`; }
+    if (r.shape === "flat") roof = rect(x1 + .5, z1 + .5, w - 1, d - 1, `fill="none" stroke="${c}" stroke-width=".05" stroke-dasharray=".3 .15"`);
+    const jet = b.storeys > 1 && (b.jetty || []).length ? rect(top[0], top[1], top[2] - top[0] + 1, top[3] - top[1] + 1, `fill="none" stroke="${DIMINK}" stroke-width=".05" stroke-dasharray=".25 .15"`) : "";
+    const ch = b.chimney ? rect(b.chimney.x, b.chimney.z, 1, 1, `fill="${INK}"`) : "";
+    s += `<g ${selAttr("building", i)}>${rect(x1, z1, w, d, `fill="url(#hatch)" stroke="${c}" stroke-width=".14"`)}${jet}${roof}${ch}` +
+      txt(cx, cz - .45, b.id, .55) + txt(cx, cz + .3, `${b.storeys} fl · ${r.shape}${r.ridge ? " " + r.ridge : ""}`, .34) + `</g>` +
+      dims(b.box) + handles("building", i, b.box);
+  });
+  for (const o of floorOf(0).openings.filter(o => o.kind === "door")) {
+    const b = bld(o.building); if (!b) continue;
+    const side = wallSide(b, 0, o.x, o.z); if (!side) continue;
+    const [dx, dz] = DIR[side];
+    s += `<line x1="${o.x + .5 + dx * .8}" y1="${o.z + .5 + dz * .8}" x2="${o.x + .5 + dx * 5}" y2="${o.z + .5 + dz * 5}" stroke="${INK}" stroke-width=".12" stroke-dasharray=".12 .2"/>`;
+  }
+  return s;
+}
+
+function openingSvg(o, b, i, k) {
+  const side = wallSide(b, i, o.x, o.z), sel = bpSel && bpSel.kind === "opening" && bpSel.i === k, c = sel ? HOT : INK;
+  if (!side) {                                            // a doorway in a partition (or a shared wall)
+    return `<g ${selAttr("opening", k)}>${rect(o.x + .1, o.z + .1, .8, .8, `fill="${PAPER}" stroke="${c}" stroke-width=".05" stroke-dasharray=".15 .1"`)}</g>`;
+  }
+  const n = o.kind === "doorway" ? 1 : Math.max(1, Math.min(2, o.width || 1)), [ox, oz] = DIR[side], [ax, az] = DIR[ALONG[side]];
+  let g = "";
+  for (let j = 0; j < n; j++) {
+    const x = o.x + ax * j, z = o.z + az * j;
+    g += rect(x, z, 1, 1, `fill="${PAPER}"`);
+    if (o.kind === "window") {
+      // a window: the wall's two faces with the glass between
+      const hor = oz !== 0;
+      g += hor ? `<line x1="${x}" y1="${z + .2}" x2="${x + 1}" y2="${z + .2}" stroke="${c}" stroke-width=".06"/><line x1="${x}" y1="${z + .8}" x2="${x + 1}" y2="${z + .8}" stroke="${c}" stroke-width=".06"/><line x1="${x}" y1="${z + .5}" x2="${x + 1}" y2="${z + .5}" stroke="${c}" stroke-width=".1"/>`
+               : `<line x1="${x + .2}" y1="${z}" x2="${x + .2}" y2="${z + 1}" stroke="${c}" stroke-width=".06"/><line x1="${x + .8}" y1="${z}" x2="${x + .8}" y2="${z + 1}" stroke="${c}" stroke-width=".06"/><line x1="${x + .5}" y1="${z}" x2="${x + .5}" y2="${z + 1}" stroke="${c}" stroke-width=".1"/>`;
+    } else if (o.kind === "door") {
+      // the leaf swung open into the room and its arc; a pair hinges on its outer edges
+      const cx = x + .5 - ox * .5, cz = z + .5 - oz * .5, left = n === 1 || j === 0;
+      const hx = cx + (left ? -ax : ax) * .5, hz = cz + (left ? -az : az) * .5, ex = hx - ox, ez = hz - oz;
+      const fx = cx + (left ? ax : -ax) * .5, fz = cz + (left ? az : -az) * .5;
+      // the arc from the open leaf back to the closed position; y grows downwards, so a positive cross
+      // product is clockwise on screen (SVG sweep flag 1)
+      const sweep = ((ex - hx) * (fz - hz) - (ez - hz) * (fx - hx)) > 0 ? 1 : 0;
+      g += `<line x1="${hx}" y1="${hz}" x2="${ex}" y2="${ez}" stroke="${c}" stroke-width=".08"/>` +
+        `<path d="M${ex},${ez} A1,1 0 0 ${sweep} ${fx},${fz}" fill="none" stroke="${c}" stroke-width=".04" stroke-dasharray=".12 .08"/>`;
+    }
+  }
+  return `<g ${selAttr("opening", k)}>${g}</g>`;
+}
+
+function pieceSvg(p, k) {
+  const c = hl("furniture", k), cells = pieceCells(p);
+  let g = "";
+  if (p.type === "lamp") {
+    g = `<circle cx="${p.x + .5}" cy="${p.z + .5}" r=".28" fill="none" stroke="${c}" stroke-width=".05" stroke-dasharray=".1 .06"/>` +
+      `<path d="M${p.x + .3},${p.z + .3} L${p.x + .7},${p.z + .7} M${p.x + .7},${p.z + .3} L${p.x + .3},${p.z + .7}" stroke="${c}" stroke-width=".04"/>`;
+  } else if (p.type === "rug") {
+    g = rect(p.x + .15, p.z + .15, (p.w || 1) - .3, (p.d || 1) - .3, `fill="none" stroke="${c}" stroke-width=".05" stroke-dasharray=".15 .1"`) + txt(p.x + (p.w || 1) / 2, p.z + (p.d || 1) / 2, "rug", .3, `fill="${DIMINK}"`);
+  } else {
+    for (const [x, z] of cells) g += rect(x + .12, z + .12, .76, .76, `fill="#24589f" stroke="${c}" stroke-width=".06"`);
+    const [fx, fz] = DIR[p.facing || "south"];
+    if (p.type === "bed") g += rect(p.x + .2 + fx * .2, p.z + .2 + fz * .2, .6, .6, `fill="none" stroke="${c}" stroke-width=".05"`) ;
+    else if (p.type === "table") g += `<circle cx="${p.x + .5}" cy="${p.z + .5}" r=".3" fill="none" stroke="${c}" stroke-width=".05"/>`;
+    else if (p.type === "chair") g += `<line x1="${p.x + .5 - fx * .32 - fz * .3}" y1="${p.z + .5 - fz * .32 - fx * .3}" x2="${p.x + .5 - fx * .32 + fz * .3}" y2="${p.z + .5 - fz * .32 + fx * .3}" stroke="${c}" stroke-width=".1"/>`;
+    else g += txt(p.x + .5, p.z + .5, ABBR[p.type] || p.type.slice(0, 3), .26) +
+      `<line x1="${p.x + .5 + fx * .2}" y1="${p.z + .5 + fz * .2}" x2="${p.x + .5 + fx * .38}" y2="${p.z + .5 + fz * .38}" stroke="${c}" stroke-width=".07"/>`;
+  }
+  return `<g ${selAttr("furniture", k)}><title>${esc(p.type)} (facing ${esc(p.facing || "south")})</title>${g}</g>`;
+}
+
+function drawFloor(i) {
+  const f = floorOf(i);
+  let s = "";
+  for (const b of BP.buildings) if (b.storeys <= i)
+    s += rect(b.box[0], b.box[1], b.box[2] - b.box[0] + 1, b.box[3] - b.box[1] + 1, `fill="none" stroke="${DIMINK}" stroke-width=".06" stroke-dasharray=".3 .2"`) +
+      txt((b.box[0] + b.box[2] + 1) / 2, (b.box[1] + b.box[3] + 1) / 2, `${b.id} · roof below`, .32, `fill="${DIMINK}"`);
+  const holes = new Set();
+  f.openings.forEach(o => { const b = bld(o.building); const side = b && wallSide(b, i, o.x, o.z);
+    const n = o.kind === "doorway" ? 1 : (o.width || 1), [ax, az] = side ? DIR[ALONG[side]] : [0, 0];
+    for (let j = 0; j < n; j++) holes.add((o.x + ax * j) + "," + (o.z + az * j)); });
+  for (const b of BP.buildings) {
+    if (b.storeys <= i) continue;
+    const box = boxOf(b, i);
+    for (const r of regions(b, i, f)) {
+      if (!r.cells.length) continue;
+      const xs = r.cells.map(c => c[0]), zs = r.cells.map(c => c[1]);
+      const w = Math.max(...xs) - Math.min(...xs) + 1, d = Math.max(...zs) - Math.min(...zs) + 1;
+      const mx = r.marker ? r.marker.x + .5 : (Math.min(...xs) + Math.max(...xs) + 1) / 2;
+      const mz = r.marker ? r.marker.z + .5 : (Math.min(...zs) + Math.max(...zs) + 1) / 2;
+      const k = r.marker ? f.rooms.indexOf(r.marker) : -1;
+      // the name above the marker's cell and the size below it, clear of the lamp that hangs in the middle
+      s += k >= 0 ? `<g ${selAttr("room", k)}>${txt(mx, mz - .8, r.type, .5, `fill="${hl("room", k)}" font-weight="bold"`)}${txt(mx, mz + .85, `${w} × ${d}`, .3, `fill="${DIMINK}"`)}</g>`
+                  : txt(mx, mz, "(no room type)", .32, `fill="${DIMINK}"`);
+    }
+    for (const side of ["north", "east", "south", "west"])
+      for (const [x, z] of wallCells(box, side)) if (!holes.has(x + "," + z)) s += rect(x, z, 1, 1, `fill="${INK}" fill-opacity=".92"`);
+    s += dims(box, b.id);
+    if (b.ladder) {
+      const { x, z } = b.ladder;
+      s += rect(x + .15, z + .1, .7, .8, `fill="none" stroke="${INK}" stroke-width=".05"`) +
+        [.3, .5, .7].map(t => `<line x1="${x + .15}" y1="${z + t}" x2="${x + .85}" y2="${z + t}" stroke="${INK}" stroke-width=".04"/>`).join("");
+    }
+  }
+  f.partitions.forEach((p, k) => {
+    const c = bpSel && bpSel.kind === "partition" && bpSel.i === k ? HOT : INK;
+    s += `<g ${selAttr("partition", k)}>` + partCells(p).filter(([x, z]) => !holes.has(x + "," + z))
+      .map(([x, z]) => rect(x + .2, z + .2, .6, .6, `fill="${c}" fill-opacity=".8"`)).join("") +
+      rect(Math.min(p.x1, p.x2), Math.min(p.z1, p.z2), Math.abs(p.x2 - p.x1) + 1, Math.abs(p.z2 - p.z1) + 1, `fill="transparent"`) + `</g>`;
+  });
+  f.openings.forEach((o, k) => { const b = bld(o.building); if (b && b.storeys > i) s += openingSvg(o, b, i, k); });
+  f.furniture.forEach((p, k) => { s += pieceSvg(p, k); });
+  return s;
+}
+
+function bounds() {
+  let xs = [], zs = [];
+  for (const b of BP.buildings) for (let i = 0; i < b.storeys; i++) { const x = boxOf(b, i); xs.push(x[0], x[2]); zs.push(x[1], x[3]); }
+  for (const f of BP.yard) { xs.push(f.box[0], f.box[2] ?? f.box[0] + 2); zs.push(f.box[1], f.box[3] ?? f.box[1] + 2); }
+  const x1 = Math.min(...xs) - 6, z1 = Math.min(...zs) - 6, x2 = Math.max(...xs) + 7, z2 = Math.max(...zs) + 8;
+  return [x1, z1, x2 - x1, z2 - z1];
+}
+
+function drawBlueprint() {
+  const svg = $("bpSvg");
+  if (!BP) {
+    svg.innerHTML = ""; bpNote("No blueprint yet. Build tab → Building (plan) → Lay out blueprint, or ask the AI (blueprint mode on).");
+    renderTabs(); renderInspector(); return;
+  }
+  if (!bpDrag || !bpVB) bpVB = bounds();
+  const [vx, vz, vw, vh] = bpVB, floors = Math.max(...BP.buildings.map(b => b.storeys));
+  if (bpFloor !== "site" && bpFloor >= floors) bpFloor = floors - 1;
+  const title = bpFloor === "site" ? "site plan" : `floor ${bpFloor + 1} of ${floors}`;
+  const tb = [vx + vw - 12.5, vz + vh - 4.2];
+  svg.setAttribute("viewBox", `${vx} ${vz} ${vw} ${vh}`);
+  svg.innerHTML = `<defs>
+    <pattern id="g1" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M1,0 L0,0 0,1" fill="none" stroke="#2b5c9e" stroke-width=".03"/></pattern>
+    <pattern id="g5" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="url(#g1)"/><path d="M5,0 L0,0 0,5" fill="none" stroke="#3f74bb" stroke-width=".06"/></pattern>
+    <pattern id="hatch" width=".6" height=".6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2=".6" stroke="${INK}" stroke-width=".05" stroke-opacity=".45"/></pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${INK}"/></marker></defs>
+    <rect x="${vx}" y="${vz}" width="${vw}" height="${vh}" fill="${PAPER}"/>
+    <rect x="${Math.floor(vx / 5) * 5}" y="${Math.floor(vz / 5) * 5}" width="${vw + 10}" height="${vh + 10}" fill="url(#g5)"/>
+    <rect x="${vx + .6}" y="${vz + .6}" width="${vw - 1.2}" height="${vh - 1.2}" fill="none" stroke="${INK}" stroke-width=".08"/>
+    <g id="bpContent">${bpFloor === "site" ? drawSite() : drawFloor(bpFloor)}</g>
+    <g transform="translate(${vx + vw - 2.6} ${vz + 2.8})"><circle r="1.1" fill="none" stroke="${INK}" stroke-width=".05"/><path d="M0,-1.3 L.45,.5 L0,.2 L-.45,.5 Z" fill="${INK}"/>${txt(0, -1.9, "N", .55)}</g>
+    <g>${rect(tb[0], tb[1], 11.9, 3.6, `fill="${PAPER}" stroke="${INK}" stroke-width=".07"`)}
+      <line x1="${tb[0]}" y1="${tb[1] + 1.3}" x2="${tb[0] + 11.9}" y2="${tb[1] + 1.3}" stroke="${INK}" stroke-width=".04"/>
+      <line x1="${tb[0]}" y1="${tb[1] + 2.5}" x2="${tb[0] + 11.9}" y2="${tb[1] + 2.5}" stroke="${INK}" stroke-width=".04"/>
+      ${txt(tb[0] + 5.95, tb[1] + .65, $("bName").value || "untitled", .6, 'font-weight="bold"')}
+      ${txt(tb[0] + 5.95, tb[1] + 1.9, title + " · style " + (BP.style || ""), .38)}
+      ${txt(tb[0] + 5.95, tb[1] + 3.05, "cubemason studio · 1 square = 1 block", .3, `fill="${DIMINK}"`)}</g>`;
+  if (!bpDrag) { renderTabs(); renderInspector(); bpNote(bpTool ? "" : (BP.notes || []).slice(0, 3).join(" · ")); }
+}
+
+function renderTabs() {
+  const el = $("bpTabs");
+  if (!BP || bpView !== "bp") { el.style.display = "none"; return; }
+  const n = Math.max(...BP.buildings.map(b => b.storeys));
+  el.style.display = "";
+  el.innerHTML = [["site", "Site"], ...Array.from({ length: n }, (_, i) => [i, `Floor ${i + 1}`])]
+    .map(([v, l]) => `<button data-f="${v}" class="${String(v) === String(bpFloor) ? "on" : ""}">${l}</button>`).join("");
+  el.querySelectorAll("button").forEach(b => b.onclick = () => {
+    bpFloor = b.dataset.f === "site" ? "site" : +b.dataset.f; bpSel = null; bpTool = ""; $("bpAdd").value = ""; fillAdd(); drawBlueprint();
+  });
+}
+
+// ---- adding things
+function fillAdd() {
+  const groups = bpFloor === "site"
+    ? [["Site", [["building", "building (7 × 5)"]]], ["Yard", Object.keys(cat ? cat.features : {}).map(k => ["yard:" + k, k])]]
+    : [["Walls", [["window", "window"], ["door", "door"], ["doorway", "doorway (open)"], ["part:z", "partition ↕ (north–south)"], ["part:x", "partition ↔ (east–west)"]]],
+       ["Room type (click inside a room)", Object.keys(cat ? cat.rooms : {}).map(k => ["room:" + k, k])],
+       ["Furniture", ["bed", "table", "chair", "counter", "cake_counter", "furnace", "oven", "smoker", "blast_furnace", "workbench",
+         "barrel", "barrels", "chest", "bookshelf", "lectern", "anvil", "grindstone", "smithing_table", "tub", "compost", "hay",
+         "hay_stack", "plant", "flowers", "sapling", "lamp", "rug"].map(k => ["piece:" + k, k])]];
+  $("bpAdd").innerHTML = `<option value="">+ Add…</option>` + groups.map(([g, items]) =>
+    `<optgroup label="${esc(g)}">${items.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("")}</optgroup>`).join("");
+  $("bpAdd").value = bpTool;
+}
+$("bpAdd").onchange = () => {
+  bpTool = $("bpAdd").value;
+  $("bpHint").textContent = bpTool ? "click where it goes · Esc to stop" : "";
+};
+function buildingAt(i, x, z, wall) {
+  return BP.buildings.find(b => b.storeys > i && (wall ? wallSide(b, i, x, z) : inBox(insideOf(b, i), x, z)));
+}
+function addAt(x, z) {
+  const t = bpTool;
+  if (bpFloor === "site") {
+    snap();
+    if (t === "building") {
+      let n = BP.buildings.length + 1, id = "b" + n; while (bld(id)) id = "b" + ++n;
+      BP.buildings.push({ id, style: BP.style, box: [x, z, x + 6, z + 4], storeys: 1, walls: null, jetty: [],
+        roof: { shape: (cat && cat.styles.find(s => s.name === BP.style) || {}).roof || "gable", ridge: "x" }, chimney: null, ladder: null });
+      bpSel = { kind: "building", i: BP.buildings.length - 1 };
+    } else if (t.startsWith("yard:")) {
+      const type = t.slice(5), d = cat.features[type];
+      BP.yard.push({ id: type + BP.yard.length, type, box: type === "well" ? [x, z, x + 2, z + 2] : [x, z, x + d.width - 1, z + d.depth - 1], ...(type === "field" ? { crop: "wheat" } : {}) });
+      bpSel = { kind: "yard", i: BP.yard.length - 1 };
+    }
+    return drawBlueprint();
+  }
+  const i = bpFloor, f = floorOf(i);
+  if (["window", "door", "doorway"].includes(t)) {
+    let b = buildingAt(i, x, z, true);
+    if (!b && t === "doorway") {                           // in a partition
+      const p = f.partitions.find(p => partCells(p).some(c => c[0] === x && c[1] === z)); b = p && bld(p.building);
+    }
+    if (!b) return bpNote(`A ${t} goes on a wall${t === "doorway" ? " or a partition" : ""}: click one.`, true);
+    snap();
+    f.openings.push({ kind: t, building: b.id, x, z, side: wallSide(b, i, x, z), width: 1, height: t === "window" ? 2 : undefined });
+    bpSel = { kind: "opening", i: f.openings.length - 1 };
+    return drawBlueprint();
+  }
+  const b = buildingAt(i, x, z, false);
+  if (!b) return bpNote("Click inside a building.", true);
+  snap();
+  const [ix1, iz1, ix2, iz2] = insideOf(b, i);
+  if (t.startsWith("part:")) {
+    const p = t === "part:z" ? { building: b.id, x1: x, z1: iz1, x2: x, z2: iz2 } : { building: b.id, x1: ix1, z1: z, x2: ix2, z2: z };
+    f.partitions.push(p);
+    const cells = partCells(p), mid = cells[Math.floor(cells.length / 2)];
+    f.openings.push({ kind: "doorway", building: b.id, x: mid[0], z: mid[1] });
+    bpSel = { kind: "partition", i: f.partitions.length - 1 };
+  } else if (t.startsWith("room:")) {
+    const reg = regions(b, i, f).find(r => r.cells.some(c => c[0] === x && c[1] === z));
+    if (reg && reg.marker) reg.marker.type = t.slice(5);
+    else f.rooms.push({ building: b.id, type: t.slice(5), x, z });
+    bpSel = { kind: "room", i: f.rooms.findIndex(r => r.building === b.id && reg && reg.cells.some(c => c[0] === r.x && c[1] === r.z)) };
+  } else if (t.startsWith("piece:")) {
+    const type = t.slice(6);
+    f.furniture.push({ building: b.id, type, x, z, facing: "south", ...(type === "rug" ? { w: 2, d: 2, color: "red" } : {}) });
+    bpSel = { kind: "furniture", i: f.furniture.length - 1 };
+  }
+  drawBlueprint();
+}
+
+// ---- moving things
+function moveBuilding(b, dx, dz) {
+  b.box = [b.box[0] + dx, b.box[1] + dz, b.box[2] + dx, b.box[3] + dz];
+  if (b.chimney) { b.chimney.x += dx; b.chimney.z += dz; }
+  if (b.ladder) { b.ladder.x += dx; b.ladder.z += dz; }
+  for (const f of BP.floors) {
+    for (const o of f.openings) if (o.building === b.id && !o.with) { o.x += dx; o.z += dz; }
+    for (const p of f.partitions) if (p.building === b.id) { p.x1 += dx; p.x2 += dx; p.z1 += dz; p.z2 += dz; }
+    for (const r of [...f.rooms, ...f.furniture]) if (r.building === b.id) { r.x += dx; r.z += dz; }
+  }
+}
+function resizeBuilding(b, edge, d) {
+  const k = { west: 0, north: 1, east: 2, south: 3 }[edge], box = [...b.box], old = box[k];
+  box[k] += d;
+  if (box[2] - box[0] < 2 || box[3] - box[1] < 2) return;
+  const [dx, dz] = edge === "east" || edge === "west" ? [d, 0] : [0, d];
+  for (const f of BP.floors) {
+    // what stands on the moving wall goes with it; partitions reaching it are stretched to it
+    for (const o of f.openings) if (o.building === b.id && wallSide(b, f.index, o.x, o.z) === edge) { o.x += dx; o.z += dz; }
+    for (const p of f.partitions) if (p.building === b.id) {
+      const inner = old + (k < 2 ? 1 : -1);
+      if (k === 0 || k === 2) { if (p.x1 === inner) p.x1 += d; if (p.x2 === inner) p.x2 += d; }
+      else { if (p.z1 === inner) p.z1 += d; if (p.z2 === inner) p.z2 += d; }
+    }
+  }
+  if (b.chimney && b.chimney.side === edge) { b.chimney.x += dx; b.chimney.z += dz; }
+  b.box = box;
+}
+function applyMove(sel, dx, dz, cell) {
+  const f = bpFloor === "site" ? null : floorOf(bpFloor);
+  if (sel.kind === "building") return sel.edge ? resizeBuilding(BP.buildings[sel.i], sel.edge, sel.edge === "east" || sel.edge === "west" ? dx : dz) : moveBuilding(BP.buildings[sel.i], dx, dz);
+  if (sel.kind === "yard") {
+    const y = BP.yard[sel.i], k = { west: 0, north: 1, east: 2, south: 3 }[sel.edge];
+    if (sel.edge) { const box = [...y.box]; box[k] += k % 2 ? dz : dx; if (box[2] - box[0] >= 1 && box[3] - box[1] >= 0) y.box = box; }
+    else y.box = y.box.map((v, j) => v + (j % 2 ? dz : dx));
+    return;
+  }
+  if (sel.kind === "opening") {                            // snaps to a wall (or a partition, for a doorway)
+    const o = f.openings[sel.i], b = bld(o.building);
+    const ok = b && (wallSide(b, bpFloor, cell[0], cell[1]) || (o.kind !== "window" &&
+      f.partitions.some(p => p.building === b.id && partCells(p).some(c => c[0] === cell[0] && c[1] === cell[1]))));
+    if (ok) { o.x = cell[0]; o.z = cell[1]; o.side = wallSide(b, bpFloor, o.x, o.z) || undefined; }
+    return;
+  }
+  if (sel.kind === "partition") {                          // slides across the room, its doorways with it
+    const p = f.partitions[sel.i], cells = partCells(p), horiz = p.z1 === p.z2;
+    const d = horiz ? dz : dx; if (!d) return;
+    for (const o of f.openings) if (cells.some(c => c[0] === o.x && c[1] === o.z)) { if (horiz) o.z += d; else o.x += d; }
+    if (horiz) { p.z1 += d; p.z2 += d; } else { p.x1 += d; p.x2 += d; }
+    return;
+  }
+  const o = (sel.kind === "room" ? f.rooms : f.furniture)[sel.i];
+  o.x += dx; o.z += dz;
+}
+function svgCell(e) {
+  const svg = $("bpSvg"), pt = svg.createSVGPoint();
+  pt.x = e.clientX; pt.y = e.clientY;
+  const p = pt.matrixTransform(svg.getScreenCTM().inverse());
+  return [Math.floor(p.x), Math.floor(p.y)];
+}
+$("bpSvg").addEventListener("pointerdown", e => {
+  if (!BP || e.button !== 0) return;
+  const cell = svgCell(e);
+  if (bpTool) { addAt(cell[0], cell[1]); return; }
+  const t = e.target.closest("[data-sel]");
+  if (!t) { bpSel = null; drawBlueprint(); return; }
+  const [kind, i] = t.dataset.sel.split(":");
+  bpSel = { kind, i: +i, edge: e.target.dataset.edge };
+  bpDrag = { start: cell, last: cell, before: JSON.stringify(BP), moved: false };
+  e.preventDefault();
+  drawBlueprint();
+});
+window.addEventListener("pointermove", e => {
+  if (!bpDrag) return;
+  const cell = svgCell(e), dx = cell[0] - bpDrag.last[0], dz = cell[1] - bpDrag.last[1];
+  if (!dx && !dz) return;
+  applyMove(bpSel, dx, dz, cell);
+  bpDrag.last = cell; bpDrag.moved = true;
+  drawBlueprint();
+});
+window.addEventListener("pointerup", () => {
+  if (!bpDrag) return;
+  if (bpDrag.moved) { bpUndoStack.push(bpDrag.before); bpDirty = true; }
+  bpDrag = null; bpVB = null; drawBlueprint();
+});
+
+// ---- the inspector: what the selected thing is, and its settings
+function selObj() {
+  if (!bpSel || !BP) return null;
+  if (bpSel.kind === "building") return BP.buildings[bpSel.i];
+  if (bpSel.kind === "yard") return BP.yard[bpSel.i];
+  const f = floorOf(bpFloor);
+  return ({ opening: f.openings, partition: f.partitions, room: f.rooms, furniture: f.furniture })[bpSel.kind][bpSel.i];
+}
+function insField(label, html) { return `<label>${esc(label)}</label>${html}`; }
+function insSel(key, list, v) { return `<select data-k="${key}">${opts(list, v)}</select>`; }
+function renderInspector() {
+  const o = selObj(), el = $("bpInspect");
+  if (!o) { el.classList.remove("on"); el.innerHTML = ""; return; }
+  const k = bpSel.kind;
+  let h = `<b>${esc(k === "furniture" ? o.type : k === "opening" ? o.kind : k === "yard" ? o.type : k === "building" ? "building " + o.id : k)}</b>`;
+  if (k === "building") {
+    const r = o.roof || {};
+    h += insField("Storeys", `<input type="number" min="1" max="4" data-k="storeys" value="${o.storeys}">`) +
+      insField("Style", insSel("style", cat ? cat.styles.map(s => s.name) : [o.style], o.style)) +
+      insField("Roof", insSel("roof.shape", cat ? cat.roofs : [r.shape], r.shape)) +
+      (r.shape === "gable" ? insField("Ridge along", insSel("roof.ridge", ["x", "z"], r.ridge || "x")) : "") +
+      (r.shape === "lean_to" ? insField("Slopes down to", insSel("roof.slope", ["north", "east", "south", "west"], r.slope || "south")) : "") +
+      insField("Walls (ground, upper)", insSel("walls.0", Object.keys(cat ? cat.wall_kinds : {}), (o.walls || [])[0] || "") +
+        insSel("walls.1", Object.keys(cat ? cat.wall_kinds : {}), (o.walls || [])[1] || (o.walls || [])[0] || "")) +
+      insField("Chimney", insSel("chimney", [["", "none"], "north", "east", "south", "west"], o.chimney ? o.chimney.side : ""));
+  }
+  if (k === "yard") {
+    if (o.type === "field") h += insField("Crop", insSel("crop", cat ? cat.crops : [o.crop], o.crop || "wheat"));
+    if (o.type === "pen" || o.type === "garden") h += insField("Gate", insSel("gate", ["north", "east", "south", "west"], o.gate || "south"));
+  }
+  if (k === "opening") {
+    h += insField("Kind", insSel("kind", ["window", "door", "doorway"], o.kind));
+    if (o.kind !== "doorway") h += insField("Width", insSel("width", [["1", "1"], ["2", "2 (double)"]], String(o.width || 1)));
+    if (o.kind === "window") h += insField("Height", insSel("height", [["1", "1"], ["2", "2"]], String(o.height || 2)));
+  }
+  if (k === "room") h += insField("Room type", insSel("type", Object.keys(cat ? cat.rooms : {}), o.type));
+  if (k === "furniture") {
+    h += insField("Piece", insSel("type", Object.keys(ABBR).concat(["bed", "table", "chair", "lamp", "rug"]).sort(), o.type)) +
+      insField("Facing", insSel("facing", ["north", "east", "south", "west"], o.facing || "south"));
+    if (o.type === "rug") h += insField("Size (w × d) and colour", `<input type="number" min="1" max="12" data-k="w" value="${o.w || 2}"><input type="number" min="1" max="12" data-k="d" value="${o.d || 2}">` +
+      insSel("color", ["red", "brown", "green", "blue", "gray", "white", "yellow", "orange", "cyan", "purple"], o.color || "red"));
+  }
+  h += `<div class="row">${k === "furniture" ? `<button data-act="rot" title="R">Turn</button>` : ""}<button data-act="del" title="Delete">Delete</button></div>`;
+  el.innerHTML = h; el.classList.add("on");
+}
+$("bpInspect").addEventListener("change", e => {
+  const key = e.target.dataset.k, o = selObj();
+  if (!key || !o) return;
+  snap();
+  let v = e.target.value;
+  if (["storeys", "width", "height", "w", "d"].includes(key)) v = +v;
+  if (key === "storeys") {
+    v = Math.max(1, Math.min(4, v));
+    for (const f of BP.floors) if (f.index >= v) for (const a of ["openings", "partitions", "rooms", "furniture"]) f[a] = f[a].filter(x => x.building !== o.id);
+    if (v > 1 && !o.ladder) o.ladder = { x: o.box[0] + 1, z: o.box[1] + 1, facing: "south" };
+    o.storeys = v;
+  } else if (key.startsWith("roof.")) { o.roof = { ...(o.roof || {}), [key.slice(5)]: v }; }
+  else if (key.startsWith("walls.")) {
+    const w = o.walls && o.walls.length ? [...o.walls] : [v, v], j = +key.slice(6);
+    while (w.length < o.storeys) w.push(w[w.length - 1]);
+    if (j === 0) w[0] = v; else for (let n = 1; n < w.length; n++) w[n] = v;
+    o.walls = w.slice(0, o.storeys);
+  } else if (key === "chimney") {
+    if (!v) o.chimney = null;
+    else { const c = wallCells(o.box, v), [mx, mz] = c[Math.floor(c.length / 2)], [dx, dz] = DIR[v]; o.chimney = { side: v, x: mx + dx, z: mz + dz }; }
+  } else o[key] = v;
+  drawBlueprint();
+});
+function deleteSel() {
+  const o = selObj(); if (!o) return;
+  snap();
+  if (bpSel.kind === "building") {
+    BP.buildings.splice(bpSel.i, 1);
+    for (const f of BP.floors) for (const a of ["openings", "partitions", "rooms", "furniture"]) f[a] = f[a].filter(x => x.building !== o.id && x.with !== o.id);
+  } else if (bpSel.kind === "yard") BP.yard.splice(bpSel.i, 1);
+  else { const f = floorOf(bpFloor); ({ opening: f.openings, partition: f.partitions, room: f.rooms, furniture: f.furniture })[bpSel.kind].splice(bpSel.i, 1); }
+  bpSel = null; drawBlueprint();
+}
+function rotateSel() {
+  const o = selObj(); if (!o || bpSel.kind !== "furniture") return;
+  snap(); o.facing = TURN[o.facing || "south"]; drawBlueprint();
+}
+$("bpInspect").addEventListener("click", e => {
+  const a = e.target.dataset.act;
+  if (a === "del") deleteSel();
+  if (a === "rot") rotateSel();
+});
+window.addEventListener("keydown", e => {
+  if (bpView !== "bp" || !BP || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  if (e.key === "Escape") { bpTool = ""; $("bpAdd").value = ""; $("bpHint").textContent = ""; bpSel = null; drawBlueprint(); }
+  if (e.key === "Delete" || e.key === "Backspace") { deleteSel(); e.preventDefault(); }
+  if (e.key === "r" || e.key === "R") rotateSel();
+  if ((e.ctrlKey || e.metaKey) && e.key === "z") { e.preventDefault(); undoBp(); }
+});
+function undoBp() { if (bpUndoStack.length) { BP = JSON.parse(bpUndoStack.pop()); bpSel = null; drawBlueprint(); } }
+$("bpUndo").onclick = undoBp;
+
+// ---- the flow: lay out, approve, build
+function setBlueprint(bp, note) {
+  BP = clone(bp); bpUndoStack = []; bpDirty = false; bpSel = null; bpTool = ""; bpVB = null;
+  if (!BP.yard) BP.yard = [];
+  bpFloor = "site"; fillAdd(); showView("bp"); drawBlueprint(); if (note) bpNote(note);
+}
+async function layoutPlan() {
+  const msg = $("buildMsg");
+  msg.className = ""; msg.textContent = "laying out…";
+  try {
+    const r = await api("/api/layout", { style: plan.style, masses: plan.masses, features: plan.features, seed: +$("bSeed").value });
+    setBlueprint(r.blueprint);
+    msg.textContent = "Blueprint ready: move things, add or delete, then Build 3D.";
+  } catch (e) { msg.className = "err"; msg.textContent = e.message; }
+}
+$("bpRelayout").onclick = () => {
+  if (bpDirty && !confirm("Lay the plan out again? The changes made in the blueprint are replaced.")) return;
+  layoutPlan();
+};
+$("bpBuild").onclick = async () => {
+  if (!BP) return;
+  try {
+    bpNote("building…");
+    const r = await api("/api/construct", { name: $("bName").value, blueprint: BP });
+    bpDirty = false; $("bpBanner").classList.remove("on");
+    bpNote(`Built in ${r.ms} ms: ${r.info.blocks.toLocaleString()} blocks` + (r.info.notes.length ? " · " + r.info.notes.join(" · ") : ""));
+    version = -1;
+  } catch (e) { bpNote(e.message, true); }
+};
+$("bpOpen").onclick = async () => {
+  try {
+    const r = await api("/api/blueprint");
+    if (!r.blueprint) throw new Error("The open structure wasn't built from a blueprint.");
+    $("bName").value = r.name; setBlueprint(r.blueprint, `Loaded the blueprint of ${r.name}.`);
+  } catch (e) { bpNote(e.message, true); }
+};
+async function checkProposal(id) {
+  if (lastProposal === null) { lastProposal = id; return; }      // not one from before the page opened
+  if (id === lastProposal) return;
+  lastProposal = id;
+  const p = await api("/api/proposal");
+  if (!p.blueprint) return;
+  proposalName = p.name;
+  $("bName").value = p.name;
+  try { usePlan(p.plan); } catch (e) { /* the plan editor is optional here */ }
+  setBlueprint(p.blueprint);
+  $("bpName").textContent = p.name; $("bpNote").textContent = p.note ? "— " + p.note : "";
+  $("bpBanner").classList.add("on");
+}
+$("bpApprove").onclick = () => $("bpBuild").click();
+$("bpClose").onclick = () => $("bpBanner").classList.remove("on");
+$("bpEdit").onclick = () => { showPane("buildPane"); document.querySelector('[data-k=building]').click(); };
+$("bpRegen").onclick = () => {
+  const extra = $("bpFeedback").value.trim();
+  send(`Propose a different design for ${proposalName || $("bName").value}.${extra ? " " + extra : ""}`);
+  $("bpFeedback").value = ""; $("bpBanner").classList.remove("on"); showPane("aiPane");
+};
+
+// ---- the mode and the view
+function showView(v) {
+  bpView = bpModeOn() ? v : "3d";
+  document.querySelectorAll("#modes button").forEach(b => b.classList.toggle("on", b.dataset.m === bpView));
+  const bp = bpView === "bp";
+  $("bp").classList.toggle("on", bp);
+  $("views").style.display = bp ? "none" : ""; $("cutBox").style.display = bp ? "none" : "";
+  if (bp) drawBlueprint(); else renderTabs();
+}
+document.querySelectorAll("#modes button").forEach(b => b.onclick = () => showView(b.dataset.m));
+function applyMode() {
+  const on = bpModeOn();
+  localStorage.setItem("cubemason.blueprintMode", on ? "1" : "0");
+  $("modes").style.display = on ? "" : "none";
+  $("buildBtn").textContent = on && kind === "building" ? "Lay out blueprint" : "Build";
+  if (!on) showView("3d");
+}
+$("bpMode").checked = localStorage.getItem("cubemason.blueprintMode") === "1";
+$("bpMode").onchange = applyMode;
+document.querySelectorAll(".kinds .seg button").forEach(b => b.addEventListener("click", applyMode));
+fillAdd();
+applyMode();
+
 // ---------------------------------------------------------------- AI chat
 function addEvent(ev) {
   $("empty")?.remove();
@@ -799,7 +1497,7 @@ function addEvent(ev) {
 async function send(text) {
   text = (text ?? $("msg").value).trim();
   if (!text) return;
-  try { await api("/api/chat", { message: text }); $("msg").value = ""; running = true; }
+  try { await api("/api/chat", { message: text, blueprint: bpModeOn() }); $("msg").value = ""; running = true; }
   catch (e) { addEvent({ kind: "error", text: e.message }); if (/Settings/.test(e.message)) $("settingsBtn").click(); }
 }
 $("sendBtn").onclick = () => send();
@@ -860,6 +1558,7 @@ async function poll() {
     const tin = st.tokens_in, tout = st.tokens_out, pr = PRICES[cfg.model];
     $("usage").textContent = `${((tin + tout) / 1000).toFixed(1)}k tokens` + (pr ? ` · ≈ $${(tin * pr[0] / 1e6 + tout * pr[1] / 1e6).toFixed(2)}` : "");
     structure = st.structure;
+    checkProposal(st.proposal).catch(() => {});
     $("saveBtn").disabled = !st.size || running;
     if (st.size) {
       $("dims").textContent = `${st.structure}: ${st.size.join(" × ")} · ${st.blocks.toLocaleString()} blocks`;

@@ -190,3 +190,26 @@ def test_plan_of_a_structure_not_built_from_a_plan(studio):
     post(url + "/api/build", {"name": "plain_house", "width": 7, "depth": 7, "storeys": 1})
     status, body = get(url + "/api/plan")
     assert status == 204 and body == b""
+
+
+def test_blueprint_mode_lay_out_change_build(studio):
+    url, _ = studio
+    farm = json.loads(get(url + "/api/catalog")[1])["presets"]["farm"]
+    before = json.loads(get(url + "/api/state")[1])["structure"]
+    bp = post(url + "/api/layout", {"style": farm["style"], "masses": farm["masses"], "features": farm["features"]})["blueprint"]
+    assert json.loads(get(url + "/api/state")[1])["structure"] == before      # laying out builds nothing
+    bp["buildings"][0]["roof"] = {"shape": "hipped"}                           # a change made in the blueprint
+    r = post(url + "/api/construct", {"name": "bp_farm", "blueprint": bp})
+    assert r["ok"] and r["info"]["masses"][0]["roof"] == "hipped"
+    assert json.loads(get(url + "/api/state")[1])["structure"] == "bp_farm"
+    back = json.loads(get(url + "/api/blueprint")[1])
+    assert back["name"] == "bp_farm" and back["blueprint"]["buildings"][0]["roof"] == {"shape": "hipped"}
+
+
+def test_a_proposal_reaches_the_page(studio):
+    url, _ = studio
+    from cubemason import tools
+    tools.propose_building("idea", [{"width": 9, "depth": 7}], style="oak", note="small")
+    state = json.loads(get(url + "/api/state")[1])
+    p = json.loads(get(url + "/api/proposal")[1])
+    assert state["proposal"] == p["id"] and p["name"] == "idea" and p["blueprint"]["buildings"]

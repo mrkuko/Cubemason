@@ -66,6 +66,14 @@ cubemason-studio                                # http://127.0.0.1:8790   (--por
   style, walls, roof, door, chimney, rooms per storey, what it is attached to) and per yard feature (field,
   pen, well, ...). Start from a preset, or press *From open* to load the plan of the open building, also
   one the AI made, and change it by hand. *Plan as JSON* copies the plan or takes one pasted in.
+- **Blueprint mode** (a switch in the header, off by default): prompt or plan → **blueprint** → you approve →
+  3D. A plan is laid out as a blueprint, drawn floor by floor in blue and white: the site (footprints, roofs,
+  yard, paths) and every floor (walls, windows, doors with their swing, partitions, rooms with their sizes,
+  furniture, ladders). Drag buildings (and their edges, to resize), yard features, windows and doors along the
+  walls, partitions, room labels and furniture; add anything from *+ Add*; *R* turns a piece, *Del* removes
+  it, *Ctrl+Z* undoes. *Build 3D* builds exactly the blueprint. With the mode on, the AI proposes a design
+  with `propose_building` instead of building it: it opens as a blueprint to *Approve & build*, change, or
+  *Regenerate* with what to change. Off, everything is built straight away, as before.
 - **AI tab:** describe a building, or ask for changes to the one that is open, including one made in the
   Build tab (the AI is told how it was built). Requests can be short:
   `Build medieval_bakery: one storey, 9 x 7, oak style. Save it.` or `Move the chimney to the west side.`
@@ -250,7 +258,9 @@ A project can add styles without changing Cubemason: write them in a JSON file a
 | `cubemason/styles.py` | House and street styles; loading project styles from JSON |
 | `cubemason/parts.py` | Building parts |
 | `cubemason/house.py` | `build_house`: the parts assembled into a house |
-| `cubemason/plan.py` | `build_plan`: a building from a plan of masses and features |
+| `cubemason/plan.py` | A plan of masses and features laid out as a blueprint (`plan_to_blueprint`); `build_plan` = that, then construct |
+| `cubemason/construct.py` | A blueprint built in 3D, exactly as it is (invalid parts left out with a note) |
+| `cubemason/furniture.py` | Furniture pieces: their blocks from an anchor cell and a facing |
 | `cubemason/rooms.py` | Room types and how a room is furnished |
 | `cubemason/yard.py` | Fields, pens, wells, haystacks, woodpiles, gardens |
 | `cubemason/presets.py` | Ready plans: farm, bakery, smithy, town house, ... |

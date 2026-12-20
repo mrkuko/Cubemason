@@ -13,7 +13,7 @@ from mcstructure_mcp.structure import DATA_VERSIONS
 from . import parts, streets
 from .core import Canvas
 from .house import build_house
-from .plan import FEATURE_FIELDS, MASS_FIELDS, build_plan
+from .plan import FEATURE_FIELDS, MASS_FIELDS, build_plan, plan_to_blueprint
 from .presets import PRESETS
 from .rooms import ROOMS
 from . import yard
@@ -82,6 +82,8 @@ def house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, style: St
 #: The plan each structure was last built from with `building`, so it can be shown and changed (Studio's
 #: plan editor loads it, also for buildings the AI made).
 PLANS: dict[str, dict] = {}
+#: The blueprint each structure was built from (with `building`, or approved in Studio's blueprint mode).
+BLUEPRINTS: dict[str, dict] = {}
 
 
 def building(name: str, masses: list[dict] | None = None, features: list[dict] | None = None,
@@ -101,6 +103,7 @@ def building(name: str, masses: list[dict] | None = None, features: list[dict] |
     base.STRUCTURES[name] = s
     PLANS[name] = {"style": style or "spruce", "masses": masses, "features": features or [], "seed": seed,
                    "chimney": chimney}
+    BLUEPRINTS[name] = info.pop("blueprint")
     return json.dumps(info)
 
 
@@ -128,6 +131,25 @@ Mix styles, wall kinds and roofs freely: a stone ground floor with a timber top,
 barn, a flat-roofed wing on a hipped house. Attached masses look best lower than their host. Returns every
 mass's walls, floors and roof height, the rooms, doors, doorways, chimneys and features, and notes on anything
 that will look rough: read the notes, change the plan and call building again with the same name."""
+
+
+#: The latest design the AI proposed with propose_building, for Studio to show as a blueprint.
+PROPOSAL: dict = {"id": 0}
+
+
+def propose_building(name: str, masses: list[dict], features: list[dict] | None = None,
+                     style: StyleName | None = None, seed: int = 0, note: str = "") -> str:
+    """Propose a design instead of building it: the same plan as `building` takes (masses, features, style),
+    checked and laid out, and shown to the user as a floor-by-floor blueprint they approve, change or send
+    back for another design. Nothing is built. note: one or two lines on the idea, shown with it. Returns the
+    layout's notes (fix what they point out with another proposal), then stop and let the user decide."""
+    bp = plan_to_blueprint(masses, style or "spruce", True, seed, features)
+    PROPOSAL.update(id=PROPOSAL["id"] + 1, name=name, note=note, blueprint=bp,
+                    plan={"style": style or "spruce", "masses": masses, "features": features or [], "seed": seed})
+    return json.dumps({"proposed": name, "buildings": len(bp["buildings"]), "floors": len(bp["floors"]),
+                       "yard": len(bp["yard"]), "notes": bp["notes"],
+                       "next": "Shown to the user as a blueprint. Stop here: they approve and build it, change it, "
+                               "or ask you for another design."})
 
 
 def list_presets(name: str = "") -> str:

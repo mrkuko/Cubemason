@@ -31,7 +31,8 @@ from mcstructure_mcp.export import to_mcfunction, to_schem
 
 from .. import __version__, tools
 from .. import yard
-from ..plan import FEATURE_FIELDS, MASS_FIELDS
+from ..construct import construct
+from ..plan import FEATURE_FIELDS, MASS_FIELDS, plan_to_blueprint
 from ..presets import PRESETS
 from ..rooms import ROOMS
 from ..styles import ROOF_SHAPES, STREET_STYLES, STYLES, WALL_KINDS
@@ -167,6 +168,37 @@ def build(body: dict) -> dict:
     return {"ok": True, "kind": kind, "info": info, "ms": round(ms)}
 
 
+def layout(body: dict) -> dict:
+    """Blueprint mode: a plan laid out as a blueprint, nothing built (nothing is opened or changed)."""
+    masses = body.get("masses")
+    if not isinstance(masses, list) or not masses:
+        raise ValueError("A plan needs at least one mass.")
+    bp = plan_to_blueprint(masses, body.get("style") or "spruce", bool(body.get("chimney", True)),
+                           int(body.get("seed", 0)), body.get("features") or [])
+    return {"ok": True, "blueprint": bp}
+
+
+def construct_blueprint(body: dict) -> dict:
+    """Blueprint mode: build an approved (maybe hand-edited) blueprint as the open structure."""
+    if AGENT.running:
+        raise RuntimeError("The AI is building — wait or press Stop first.")
+    bp = body.get("blueprint")
+    if not isinstance(bp, dict):
+        raise ValueError("No blueprint to build.")
+    name = safe_name(body.get("name", ""))
+    t0 = time.perf_counter()
+    s, info = construct(bp, name)
+    ms = (time.perf_counter() - t0) * 1000
+    server.STRUCTURES[name] = s
+    tools.BLUEPRINTS[name] = bp
+    changed(name)
+    AGENT.context = (f"the open structure '{name}' was built from a blueprint the user approved in blueprint "
+                     f"mode ({len(bp['buildings'])} buildings, {len(bp.get('floors', []))} floors); its notes: "
+                     f"{info['notes']}")
+    AGENT.emit("build", f"{name}: built from the blueprint — {len(s.blocks):,} blocks in {ms:.0f} ms")
+    return {"ok": True, "info": info, "ms": round(ms)}
+
+
 def catalog() -> dict:
     """What the plan editor offers: presets with their plans, styles, wall kinds, roofs, room types, features,
     and the fields of a mass and of a feature with their defaults and what they mean."""
@@ -246,7 +278,7 @@ class Handler(BaseHTTPRequestHandler):
                 "events": AGENT.since(int(q.get("since", 0))),
                 "running": AGENT.running, "version": AGENT.version, "structure": name,
                 "size": list(s.size) if s else None, "blocks": len(s.blocks) if s else 0,
-                "tokens_in": AGENT.tokens_in, "tokens_out": AGENT.tokens_out,
+                "tokens_in": AGENT.tokens_in, "tokens_out": AGENT.tokens_out, "proposal": tools.PROPOSAL["id"],
             })
         if url.path == "/api/config":
             return self._json(public_config(load_config()))
@@ -255,6 +287,12 @@ class Handler(BaseHTTPRequestHandler):
                 "house": [{"name": n, "description": st.description} for n, st in STYLES.items()],
                 "street": [{"name": n, "description": st.description} for n, st in STREET_STYLES.items()],
             })
+        if url.path == "/api/blueprint":
+            name = q.get("name") or AGENT.current or ""
+            bp = tools.BLUEPRINTS.get(name)
+            return self._json({"name": name, "blueprint": bp}) if bp else self._send(204, b"")
+        if url.path == "/api/proposal":
+            return self._json(tools.PROPOSAL)
         if url.path == "/api/catalog":
             return self._json(catalog())
         if url.path == "/api/plan":
@@ -296,6 +334,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/build":
                 return self._json(build(body))
+            if path == "/api/layout":
+                return self._json(layout(body))
+            if path == "/api/construct":
+                return self._json(construct_blueprint(body))
             if path == "/api/save":
                 return self._json(save_current())
             if path == "/api/open":
@@ -318,6 +360,8 @@ class Handler(BaseHTTPRequestHandler):
                 cfg = load_config()
                 if not cfg.get("api_key") and cfg.get("provider") == "anthropic":
                     return self._json({"error": "Add your API key in Settings first."}, 400)
+                if body.get("blueprint"):
+                    text = "(Blueprint first) " + text
                 AGENT.start(text, cfg)
                 return self._json({"ok": True})
             if path == "/api/stop":

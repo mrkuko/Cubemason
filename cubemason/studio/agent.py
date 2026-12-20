@@ -38,6 +38,10 @@ Houses
   (list_presets with the name) and change it to fit the request: sizes, style, rooms, extra wings, fields.
   Make each building your own design, not the same preset every time. One call, then render it and read
   its notes; to change it, edit the plan and call building again with the same name.
+- Blueprint first: when a message starts with "(Blueprint first)", design with propose_building instead of
+  building: it checks the plan and shows it to the user as a floor-by-floor blueprint. If its notes show a
+  problem, propose again with it fixed; then stop and say in a line or two what you proposed. Do not build
+  it: the user approves and builds it from the blueprint, moves things, or asks you for another design.
 - When a message starts with "(Context: ...)", the user built that structure in the Build panel: it is open
   and finished; work on it, don't rebuild it unless asked.
 
@@ -71,7 +75,7 @@ def install() -> None:
     global _INSTALLED
     if _INSTALLED:
         return
-    ours = {fn.__name__: fn for fn in tools.TOOLS}
+    ours = {fn.__name__: fn for fn in [*tools.TOOLS, tools.propose_building]}   # proposing needs the blueprint
     original = studio_tools._function
     studio_tools._function = lambda name: ours[name] if name in ours else original(name)
     studio_tools.TOOL_NAMES[:0] = [n for n in ours if n not in studio_tools.TOOL_NAMES]
