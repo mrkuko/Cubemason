@@ -30,7 +30,11 @@ from mcstructure_mcp import server
 from mcstructure_mcp.export import to_mcfunction, to_schem
 
 from .. import __version__, tools
-from ..styles import STREET_STYLES, STYLES
+from .. import yard
+from ..plan import FEATURE_FIELDS, MASS_FIELDS
+from ..presets import PRESETS
+from ..rooms import ROOMS
+from ..styles import ROOF_SHAPES, STREET_STYLES, STYLES, WALL_KINDS
 from .agent import CubemasonAgent, install
 
 CONFIG_DIR = Path.home() / ".cubemason"
@@ -48,6 +52,7 @@ KINDS = {
     "house": (tools.house, {"width": int, "depth": int, "storeys": int, "style": str, "ridge": str,
                             "jetty": bool, "chimney": str, "seed": int, "plot_width": int, "plot_depth": int,
                             "anchor": str}),
+    "building": (tools.building, {"masses": list, "features": list, "style": str, "seed": int, "chimney": bool}),
     "street": (tools.street, {"length": int, "width": int, "style": str, "seed": int}),
     "junction": (tools.junction, {"exits": str, "radius": int, "shape": str, "width": int, "style": str,
                                   "seed": int}),
@@ -146,12 +151,36 @@ def build(body: dict) -> dict:
                          f"walls x {w['x1']}-{w['x2']}, z {w['z1']}-{w['z2']}, floors at y {info['floors_y']}, "
                          f"roof plate y {info['roof_plate_y']}, ridge along {info['ridge_axis']} at y "
                          f"{info['ridge_y']}, door at {info['door']}, chimney on the {info['chimney']} side")
+    elif kind == "building":
+        masses = info["masses"]
+        what = (f"building, {len(masses)} mass{'es' if len(masses) > 1 else ''}"
+                f"{', ' + str(len(info['features'])) + ' features' if info['features'] else ''}, "
+                f"{' × '.join(map(str, info['size']))}")
+        AGENT.context = (f"the open structure '{name}' was built in the plan editor with building({json.dumps(args)}); "
+                         f"masses: {json.dumps([{k: m[k] for k in ('id', 'walls', 'floors_y', 'top_y')} for m in masses])}; "
+                         "to change it, edit this plan and call building again with the same name")
     else:
         what = f"{kind.replace('_', ' ')}, {' × '.join(map(str, info['size']))}"
         AGENT.context = (f"the open structure '{name}' was built with {kind}({json.dumps(args)}); "
                          f"size {info['size']}, openings {json.dumps(info.get('openings', []))}")
     AGENT.emit("build", f"{name}: {what}, seed {args.get('seed', 0)} — {blocks:,} blocks in {ms:.0f} ms")
     return {"ok": True, "kind": kind, "info": info, "ms": round(ms)}
+
+
+def catalog() -> dict:
+    """What the plan editor offers: presets with their plans, styles, wall kinds, roofs, room types, features,
+    and the fields of a mass and of a feature with their defaults and what they mean."""
+    return {
+        "presets": PRESETS,
+        "styles": [{"name": n, "description": st.description, "walls": [st.ground_walls, st.upper_walls],
+                    "roof": st.roof_shape} for n, st in STYLES.items()],
+        "wall_kinds": WALL_KINDS, "roofs": list(ROOF_SHAPES),
+        "rooms": {n: r["description"] for n, r in ROOMS.items()},
+        "features": {n: {"width": f[0], "depth": f[1], "description": f[2]} for n, f in yard.FEATURES.items()},
+        "crops": list(yard.CROPS),
+        "mass_fields": {k: v[1] for k, v in MASS_FIELDS.items()},
+        "feature_fields": {k: v[1] for k, v in FEATURE_FIELDS.items()},
+    }
 
 
 def save_current() -> dict:
@@ -226,6 +255,12 @@ class Handler(BaseHTTPRequestHandler):
                 "house": [{"name": n, "description": st.description} for n, st in STYLES.items()],
                 "street": [{"name": n, "description": st.description} for n, st in STREET_STYLES.items()],
             })
+        if url.path == "/api/catalog":
+            return self._json(catalog())
+        if url.path == "/api/plan":
+            name = q.get("name") or AGENT.current or ""
+            plan = tools.PLANS.get(name)
+            return self._json({"name": name, "plan": plan}) if plan else self._send(204, b"")
         if url.path == "/api/files":
             return self._json({"folder": str(server.WORKSPACE), "files": files()})
         if url.path == "/api/preview":

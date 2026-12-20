@@ -160,3 +160,33 @@ def test_a_second_studio_cannot_take_the_port(studio):
         pytest.skip("exclusive ports are a Windows feature; elsewhere the OS refuses a second bind anyway")
     with pytest.raises(OSError):
         app.StudioServer(("127.0.0.1", port), app.Handler)
+
+
+def test_plan_editor_catalog_and_building(studio):
+    url, _ = studio
+    cat = json.loads(get(url + "/api/catalog")[1])
+    assert {"farm", "bakery"} <= set(cat["presets"]) and "brick" in cat["wall_kinds"]
+    assert "hipped" in cat["roofs"] and "bakery" in cat["rooms"] and "field" in cat["features"]
+    assert "attach_to" in cat["mass_fields"] and "crop" in cat["feature_fields"]
+    farm = cat["presets"]["farm"]
+    r = post(url + "/api/build", {"kind": "building", "name": "My Farm", "style": farm["style"],
+                                  "masses": farm["masses"], "features": farm["features"], "seed": 2})
+    assert r["ok"] and len(r["info"]["masses"]) == 3 and len(r["info"]["features"]) == 5
+    assert "building(" in app.AGENT.context
+    # the editor can load the plan behind the open building again
+    plan = json.loads(get(url + "/api/plan")[1])
+    assert plan["name"] == "my_farm" and plan["plan"]["masses"] == farm["masses"] and plan["plan"]["seed"] == 2
+
+
+def test_plan_editor_reports_a_bad_plan(studio):
+    url, _ = studio
+    with pytest.raises(urllib.error.HTTPError) as e:
+        post(url + "/api/build", {"kind": "building", "name": "bad", "masses": [{"width": 9, "rooms": ["ballroom"]}]})
+    assert "ballroom" in json.loads(e.value.read())["error"]
+
+
+def test_plan_of_a_structure_not_built_from_a_plan(studio):
+    url, _ = studio
+    post(url + "/api/build", {"name": "plain_house", "width": 7, "depth": 7, "storeys": 1})
+    status, body = get(url + "/api/plan")
+    assert status == 204 and body == b""

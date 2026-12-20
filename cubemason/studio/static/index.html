@@ -74,6 +74,26 @@ label input:focus, label select:focus { outline: none; border-color: var(--accen
 .fields { display: none; flex-direction: column; gap: 14px; }
 .fields.on { display: flex; }
 #buildMsg.err { color: var(--err); }
+/* plan editor */
+.sect { display: flex; align-items: center; justify-content: space-between; margin-top: 2px; }
+.sect b { font-size: 13px; }
+.sect button, .card .x { padding: 4px 10px; font-size: 12px; }
+.cards { display: flex; flex-direction: column; gap: 10px; }
+.card { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px;
+  background: var(--panel2); }
+.cardhead { display: flex; gap: 8px; align-items: center; }
+.cardhead .tag { font-size: 11px; color: var(--dim); flex: 1; }
+.grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.card label { font-size: 11px; gap: 2px; }
+.card input, .card select, .fields > .row select { background: var(--bg); border: 1px solid var(--line); border-radius: 7px;
+  padding: 5px 7px; font-size: 13px; color: var(--text); min-width: 0; width: 100%; }
+.card input:focus, .card select:focus { outline: none; border-color: var(--accent2); }
+.cardhead input { font-weight: 600; max-width: 140px; }
+#pPreset { flex: 1; width: auto; }
+#pJson { width: 100%; min-height: 180px; resize: vertical; background: var(--code); border: 1px solid var(--line);
+  border-radius: 8px; padding: 8px; font: 12px/1.4 ui-monospace, Consolas, monospace; color: #d6d2c8; margin: 6px 0; }
+details summary { cursor: pointer; font-size: 12.5px; color: var(--dim); }
 
 /* AI chat */
 #log { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
@@ -155,7 +175,7 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
       <p class="lead">Finished pieces from Cubemason's parts, at once, no AI. Then ask the AI for changes, or save.</p>
       <div class="kinds">
         <div class="group">Buildings</div>
-        <div class="seg"><button data-k="house" class="on">House</button></div>
+        <div class="seg"><button data-k="house" class="on">House</button><button data-k="building" title="Your own design: several masses, walls, roofs, rooms, fields and pens">Building (plan)</button></div>
         <div class="group">Streets</div>
         <div class="seg">
           <button data-k="street">Street</button><button data-k="junction">Junction</button><button data-k="street_end">Dead end</button><button data-k="lamp">Lamp</button><button data-k="planter">Planter</button>
@@ -204,6 +224,28 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
         <label>Street style
           <div class="styles" id="sStyles"></div>
         </label>
+      </div>
+      <div class="fields" data-for="building">
+        <p class="lead">Your own design: masses (blocks of building) with their walls, roof and rooms, attached to
+          each other, and a yard round them. Start from a preset or from the open building and change anything.</p>
+        <div class="row">
+          <select id="pPreset" title="Ready plans to start from"></select>
+          <button id="pLoadPreset">Load</button>
+          <button id="pLoadOpen" title="The plan of the open building, also one the AI built">From open</button>
+        </div>
+        <label>Building style (each mass can have its own)
+          <select id="pStyle"></select>
+        </label>
+        <div class="sect"><b>Masses</b><button id="pAddMass">+ mass</button></div>
+        <div id="pMasses" class="cards"></div>
+        <div class="sect"><b>Yard</b><button id="pAddFeat">+ feature</button></div>
+        <div id="pFeats" class="cards"></div>
+        <div class="hint" id="pRoomsHint"></div>
+        <details>
+          <summary>Plan as JSON — copy it, or paste one (e.g. from the AI) and apply</summary>
+          <textarea id="pJson" spellcheck="false"></textarea>
+          <div class="row"><button id="pApply">Apply JSON</button><button id="pCopy">Copy</button><span id="pJsonMsg" class="meta"></span></div>
+        </details>
       </div>
       <div class="fields on" data-for="house">
       <div class="grid2">
@@ -481,7 +523,7 @@ document.querySelectorAll("#bStoreys button").forEach(b => b.onclick = () => {
   document.querySelectorAll("#bStoreys button").forEach(x => x.classList.toggle("on", x === b));
 });
 let kind = "house";
-const DEFAULT_NAMES = { house: "house", street: "street", junction: "junction", street_end: "street_end",
+const DEFAULT_NAMES = { house: "house", building: "building", street: "street", junction: "junction", street_end: "street_end",
   lamp: "lamp", planter: "planter" };
 document.querySelectorAll(".kinds .seg button").forEach(b => b.onclick = () => {
   const old = kind;
@@ -499,6 +541,7 @@ function buildBody() {
     width: +$("bWidth").value, depth: +$("bDepth").value, storeys, style,
     ridge: $("bRidge").value, chimney: $("bChimney").value, jetty: $("bJetty").checked,
     plot_width: +$("bPlotW").value, plot_depth: +$("bPlotD").value, anchor: $("bAnchor").value });
+  else if (kind === "building") Object.assign(body, { style: plan.style, masses: plan.masses, features: plan.features });
   else body.style = streetStyle;
   if (kind === "street") Object.assign(body, { length: +$("sLength").value, width: +$("sWidth").value });
   if (kind === "junction") Object.assign(body, {
@@ -516,7 +559,8 @@ async function buildHouse() {
   try {
     const r = await api("/api/build", buildBody());
     const notes = r.info.notes && r.info.notes.length ? " · " + r.info.notes.join("; ") : "";
-    const extra = r.info.windows ? `, ${r.info.windows.length} windows` :
+    const extra = Array.isArray(r.info.windows) ? `, ${r.info.windows.length} windows` :
+      r.info.masses ? `, ${r.info.masses.length} masses, ${r.info.windows} windows` :
       r.info.openings && r.info.openings.length ? `, opens ${r.info.openings.map(o => o.side).join(" / ")}` : "";
     msg.textContent = `Done in ${r.ms} ms: ${r.info.blocks.toLocaleString()} blocks${extra}${notes}. Not saved yet.`;
     version = -1;
@@ -525,6 +569,213 @@ async function buildHouse() {
 }
 $("buildBtn").onclick = buildHouse;
 $("variantBtn").onclick = () => { $("bSeed").value = Math.floor(Math.random() * 10000); buildHouse(); };
+
+// ---------------------------------------------------------------- plan editor (Building kind)
+const SIDES = ["north", "east", "south", "west"];
+const WALLS = ["timber", "stone", "log", "plaster", "brick", "stone_then_timber", "stone_then_plaster",
+  "brick_then_timber", "stone_then_log"];
+let cat = null, plan = { style: "spruce", masses: [{ id: "main", width: 9, depth: 7, storeys: 2 }], features: [] };
+
+function opts(list, current, blank) {
+  return (blank !== undefined ? `<option value="">${esc(blank)}</option>` : "") +
+    list.map(v => { const [val, txt] = Array.isArray(v) ? v : [v, v];
+      return `<option value="${esc(val)}"${String(current ?? "") === String(val) ? " selected" : ""}>${esc(txt)}</option>`; }).join("");
+}
+function fld(label, html, title) { return `<label${title ? ` title="${esc(title)}"` : ""}>${esc(label)}${html}</label>`; }
+function num(f, v, ph, min, max) {
+  return `<input type="number" data-f="${f}" value="${v ?? ""}" placeholder="${ph ?? ""}"${min !== undefined ? ` min="${min}"` : ""}${max !== undefined ? ` max="${max}"` : ""}>`;
+}
+function sel(f, list, v, blank) { return `<select data-f="${f}">${opts(list, v, blank)}</select>`; }
+function roomsText(r) { return r === undefined ? "" : Array.isArray(r) ? r.join(" + ") : r; }
+
+function massCard(m, i) {
+  const first = i === 0, earlier = plan.masses.slice(0, i).map(x => x.id);
+  const alone = !m.attach_to, st = plan.style, n = +(m.storeys || 1);
+  const styleInfo = cat ? cat.styles.find(s => s.name === (m.style || st)) : null;
+  const roof = m.roof || (styleInfo ? styleInfo.roof : "gable");
+  let place;
+  if (first) place = "";
+  else if (alone) place = `<div class="grid4">${fld("Attached to", sel("attach_to", earlier, "", "— stands alone"))}
+      ${fld("x", num("x", m.x, 0), "x of its north-west corner; the first mass is at 0, 0")}${fld("z", num("z", m.z, 0), "z of its north-west corner")}<span></span></div>`;
+  else place = `<div class="grid4">${fld("Attached to", sel("attach_to", earlier, m.attach_to, "— stands alone"))}
+      ${fld("on its side", sel("side", SIDES, m.side || "east"))}
+      ${fld("along it", sel("align", ["start", "center", "end"], m.align || "center"), "start = north / west end")}
+      ${fld("shift", num("offset", m.offset, 0))}</div>`;
+  const shape = roof === "gable" ? fld("ridge", sel("ridge", [["x", "along x"], ["z", "along z"]], m.ridge, "auto"))
+    : roof === "lean_to" ? fld("slopes to", sel("slope", SIDES, m.slope, "auto")) : "<span></span>";
+  const rooms = [];
+  const r = Array.isArray(m.rooms) ? m.rooms : m.rooms ? [m.rooms] : [];
+  const deflt = (k) => (first && k === 0 ? "living" : "bedroom");
+  for (let k = 0; k < n; k++)
+    rooms.push(fld(`Rooms, storey ${k + 1}`, `<input data-room="${k}" value="${esc(roomsText(r[k]))}" placeholder="${deflt(k)}" list="roomList">`,
+      "one room type, or several joined with + to divide the floor, e.g. shop + bakery"));
+  return `<div class="card" data-kind="mass" data-i="${i}">
+    <div class="cardhead"><input data-f="id" value="${esc(m.id || "")}" title="Name, to attach other masses or features to it">
+      <span class="tag">${first ? "stands on its own" : alone ? "stands apart" : "attached"}</span>
+      ${first ? "" : `<button class="x" data-del title="Remove">✕</button>`}</div>
+    <div class="grid4">${fld("Width (x)", num("width", m.width, 9, 3, 31))}${fld("Depth (z)", num("depth", m.depth, 7, 3, 31))}
+      ${fld("Storeys", num("storeys", m.storeys, 1, 1, 4))}
+      ${fld("Style", sel("style", cat ? cat.styles.map(s => s.name) : [], m.style, "building's"))}</div>
+    ${place}
+    <div class="grid4">${fld("Walls", sel("walls", WALLS, m.walls, "style's"), "the wall kind of every storey, or ground_then_upper")}
+      ${fld("Roof", sel("roof", cat ? cat.roofs : [], m.roof, "style's"))}${shape}
+      ${fld("Overhang", sel("jetty", [["true", "yes"], ["false", "no"]], m.jetty === undefined ? "" : String(m.jetty), "auto"), "upper floors overhang the long sides")}</div>
+    <div class="grid3">${fld("Door", sel("door", [...SIDES, "none"], m.door, first || alone ? "south" : "none"))}
+      ${fld("Door width", sel("door_width", [["1", "single"], ["2", "double"]], m.door_width || 1))}
+      ${fld("Chimney", sel("chimney", SIDES, m.chimney, "auto"))}</div>
+    <div class="grid2">${rooms.join("")}</div>
+  </div>`;
+}
+
+function featCard(f, i) {
+  const targets = [...plan.masses.map(m => m.id), ...plan.features.slice(0, i).map(x => x.id).filter(Boolean)];
+  const d = cat && cat.features[f.type] ? cat.features[f.type] : { width: "", depth: "" };
+  const extra = f.type === "field" ? fld("Crop", sel("crop", cat ? cat.crops : [], f.crop || "wheat"))
+    : ["pen", "garden"].includes(f.type) ? fld("Gate", sel("gate", SIDES, f.gate, "towards it")) : "<span></span>";
+  return `<div class="card" data-kind="feat" data-i="${i}">
+    <div class="cardhead">${sel("type", cat ? Object.keys(cat.features) : [f.type], f.type)}
+      <input data-f="id" value="${esc(f.id || "")}" placeholder="name (optional)">
+      <span class="tag"></span><button class="x" data-del title="Remove">✕</button></div>
+    <div class="grid4">${fld("Next to", sel("attach_to", targets, f.attach_to, plan.masses[0].id))}
+      ${fld("on its side", sel("side", SIDES, f.side || "east"))}${fld("gap", num("gap", f.gap, 2, 0))}
+      ${fld("along it", sel("align", ["start", "center", "end"], f.align || "center"))}</div>
+    <div class="grid4">${f.type === "well" ? "<span></span><span></span>" :
+      fld("Width", num("width", f.width, d.width, 2, 48)) + fld("Depth", num("depth", f.depth, d.depth, 1, 48))}
+      ${fld("shift", num("offset", f.offset, 0))}${extra}</div>
+  </div>`;
+}
+
+function renderPlan() {
+  $("pStyle").innerHTML = opts(cat ? cat.styles.map(s => [s.name, `${s.name.replaceAll("_", " ")} — ${s.description}`]) : [plan.style], plan.style);
+  $("pMasses").innerHTML = plan.masses.map(massCard).join("");
+  $("pFeats").innerHTML = plan.features.map(featCard).join("") ||
+    `<div class="hint">No yard yet: add fields, a pen, a well, a garden…</div>`;
+  syncJson();
+}
+function syncJson() {
+  if (document.activeElement !== $("pJson")) $("pJson").value = JSON.stringify(plan, null, 1);
+}
+function setField(obj, f, raw, type) {
+  if (raw === "" || raw === undefined) { delete obj[f]; return; }
+  if (type === "number") obj[f] = +raw;
+  else if (f === "jetty") obj[f] = raw === "true";
+  else if (f === "door_width") obj[f] = +raw;
+  else obj[f] = raw;
+}
+function renameRefs(old, now) {
+  for (const x of [...plan.masses, ...plan.features]) if (x.attach_to === old) x.attach_to = now;
+}
+function onPlanInput(e) {
+  const card = e.target.closest(".card");
+  if (!card) return;
+  const list = card.dataset.kind === "mass" ? plan.masses : plan.features, i = +card.dataset.i, obj = list[i];
+  if (e.target.dataset.room !== undefined) {
+    const n = +(obj.storeys || 1);
+    const texts = [...card.querySelectorAll("[data-room]")].map(x => x.value.trim());
+    if (texts.every(x => !x)) delete obj.rooms;
+    else obj.rooms = texts.slice(0, n).map(x => !x ? "none" : x.includes("+") ? x.split("+").map(s => s.trim()).filter(Boolean) : x);
+    return syncJson();
+  }
+  const f = e.target.dataset.f;
+  if (!f) return;
+  const old = obj[f];
+  setField(obj, f, e.target.value, e.target.type);
+  if (f === "id" && old && obj.id && old !== obj.id) renameRefs(old, obj.id);
+  if (f === "attach_to" && !obj.attach_to) { delete obj.side; delete obj.align; delete obj.offset; }
+  if (f === "type") { delete obj.crop; delete obj.gate; delete obj.width; delete obj.depth; }
+  if (e.type === "change" && ["attach_to", "storeys", "roof", "type", "style", "id"].includes(f)) renderPlan();
+  else syncJson();
+}
+$("pMasses").addEventListener("input", onPlanInput); $("pMasses").addEventListener("change", onPlanInput);
+$("pFeats").addEventListener("input", onPlanInput); $("pFeats").addEventListener("change", onPlanInput);
+function onDelete(e) {
+  const b = e.target.closest("[data-del]");
+  if (!b) return;
+  const card = b.closest(".card"), i = +card.dataset.i;
+  if (card.dataset.kind === "mass") {
+    const id = plan.masses[i].id;
+    if ([...plan.masses, ...plan.features].some(x => x.attach_to === id) &&
+        !confirm(`Other parts are attached to ${id}; they will stand apart. Remove it?`)) return;
+    plan.masses.splice(i, 1);
+    for (const x of plan.masses) if (x.attach_to === id) { delete x.attach_to; delete x.side; x.x = x.x || 0; x.z = x.z || 0; }
+    for (const x of plan.features) if (x.attach_to === id) delete x.attach_to;
+  } else {
+    const id = plan.features[i].id;
+    plan.features.splice(i, 1);
+    for (const x of plan.features) if (id && x.attach_to === id) delete x.attach_to;
+  }
+  renderPlan();
+}
+$("pMasses").addEventListener("click", onDelete); $("pFeats").addEventListener("click", onDelete);
+$("pStyle").onchange = () => { plan.style = $("pStyle").value; renderPlan(); };
+function freeSide(host) {
+  // a side of `host` nothing stands on yet (masses attached to it, features beside it, the mass it is attached to)
+  const used = new Set([...plan.masses, ...plan.features].filter(x => x.attach_to === host).map(x => x.side || "east"));
+  const h = plan.masses.find(m => m.id === host);
+  if (h && h.attach_to) used.add({ north: "south", south: "north", east: "west", west: "east" }[h.side || "east"]);
+  if (h && !h.attach_to) used.add(h.door || "south");                 // keep the front free for the path
+  return ["east", "west", "north", "south"].find(s => !used.has(s)) || "east";
+}
+$("pAddMass").onclick = () => {
+  const ids = new Set(plan.masses.map(m => m.id));
+  let n = plan.masses.length, id = "wing";
+  while (ids.has(id)) id = "m" + n++;
+  const host = plan.masses[0].id;
+  plan.masses.push({ id, attach_to: host, side: freeSide(host), width: 5, depth: 5, roof: "lean_to" });
+  renderPlan();
+};
+$("pAddFeat").onclick = () => {
+  const host = plan.masses[0].id;
+  plan.features.push({ type: "field", attach_to: host, side: freeSide(host), width: 9, depth: 9, crop: "wheat" });
+  renderPlan();
+};
+function usePlan(p, label) {
+  plan = { style: p.style || "spruce", masses: JSON.parse(JSON.stringify(p.masses || [])),
+    features: JSON.parse(JSON.stringify(p.features || [])) };
+  if (!plan.masses.length) throw new Error("a plan needs at least one mass");
+  plan.masses.forEach((m, i) => { if (!m.id) m.id = "m" + i; });
+  if (p.seed !== undefined) $("bSeed").value = p.seed;
+  renderPlan();
+  $("buildMsg").className = ""; $("buildMsg").textContent = label ? `Loaded ${label}. Change anything, then Build.` : "";
+}
+$("pLoadPreset").onclick = () => {
+  const name = $("pPreset").value;
+  if (!name) return;
+  usePlan(cat.presets[name], `the ${name.replaceAll("_", " ")} preset`);
+  if (!$("bName").value || $("bName").value === DEFAULT_NAMES.building || cat.presets[$("bName").value]) $("bName").value = name;
+};
+$("pLoadOpen").onclick = async () => {
+  try {
+    const r = await api("/api/plan");
+    if (!r.plan) throw new Error("The open structure wasn't built from a plan (build one, or let the AI use building).");
+    usePlan(r.plan, `the plan of ${r.name}`); $("bName").value = r.name;
+  } catch (e) { $("buildMsg").className = "err"; $("buildMsg").textContent = e.message; }
+};
+$("pApply").onclick = () => {
+  try {
+    let p = JSON.parse($("pJson").value);
+    if (Array.isArray(p)) p = { style: plan.style, masses: p, features: [] };     // just the masses
+    usePlan(p, "the JSON plan"); $("pJsonMsg").textContent = "applied";
+  } catch (e) { $("pJsonMsg").textContent = e.message; }
+};
+$("pCopy").onclick = async () => {
+  try { await navigator.clipboard.writeText(JSON.stringify(plan, null, 1)); $("pJsonMsg").textContent = "copied"; }
+  catch (e) { $("pJson").select(); $("pJsonMsg").textContent = "select and copy (Ctrl+C)"; }
+};
+async function loadCatalog() {
+  try {
+    cat = await api("/api/catalog");
+    $("pPreset").innerHTML = `<option value="">Start from a preset…</option>` +
+      Object.entries(cat.presets).map(([n, p]) => `<option value="${esc(n)}">${esc(n.replaceAll("_", " "))} — ${esc(p.description)}</option>`).join("");
+    const dl = document.createElement("datalist");
+    dl.id = "roomList";
+    dl.innerHTML = Object.keys(cat.rooms).map(r => `<option value="${esc(r)}">`).join("");
+    document.body.appendChild(dl);
+    $("pRoomsHint").innerHTML = "<b>Room types:</b> " + Object.entries(cat.rooms).map(([n, d]) => `<span title="${esc(d)}">${esc(n)}</span>`).join(", ") +
+      ". Several on one storey (shop + bakery) divide it with partition walls.";
+  } catch (e) { /* the editor still works with the JSON box */ }
+  renderPlan();
+}
 
 // ---------------------------------------------------------------- AI chat
 function addEvent(ev) {
@@ -622,6 +873,7 @@ async function poll() {
 
 loadConfig();
 loadStyles();
+loadCatalog();
 loadFiles();
 poll();
 </script>

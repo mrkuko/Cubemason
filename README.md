@@ -62,6 +62,10 @@ cubemason-studio                                # http://127.0.0.1:8790   (--por
 - **Build tab, no AI:** pick what to build (a house, or a street, junction, dead end, lamp or planter) and
   its options and style. *Build* makes it at once (a few milliseconds); *New variant* builds it again
   with another seed.
+- **Building (plan) in the Build tab:** a plan editor for your own designs: a card per mass (size, storeys,
+  style, walls, roof, door, chimney, rooms per storey, what it is attached to) and per yard feature (field,
+  pen, well, ...). Start from a preset, or press *From open* to load the plan of the open building, also
+  one the AI made, and change it by hand. *Plan as JSON* copies the plan or takes one pasted in.
 - **AI tab:** describe a building, or ask for changes to the one that is open, including one made in the
   Build tab (the AI is told how it was built). Requests can be short:
   `Build medieval_bakery: one storey, 9 x 7, oak style. Save it.` or `Move the chimney to the west side.`

@@ -79,6 +79,11 @@ def house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, style: St
     return json.dumps(info)
 
 
+#: The plan each structure was last built from with `building`, so it can be shown and changed (Studio's
+#: plan editor loads it, also for buildings the AI made).
+PLANS: dict[str, dict] = {}
+
+
 def building(name: str, masses: list[dict] | None = None, features: list[dict] | None = None,
              preset: PresetName | None = None, style: StyleName | None = None, chimney: bool = True,
              seed: int = 0, minecraft_version: McVersion = "26.3") -> str:
@@ -94,6 +99,8 @@ def building(name: str, masses: list[dict] | None = None, features: list[dict] |
     if name in base.STRUCTURES:
         info["notes"].append(f"replaced the previous structure '{name}' (not undoable)")
     base.STRUCTURES[name] = s
+    PLANS[name] = {"style": style or "spruce", "masses": masses, "features": features or [], "seed": seed,
+                   "chimney": chimney}
     return json.dumps(info)
 
 
