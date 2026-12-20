@@ -13,6 +13,7 @@ from mcstructure_mcp.structure import DATA_VERSIONS
 from . import parts, streets
 from .core import Canvas
 from .house import build_house
+from .plan import MASS_FIELDS, build_plan
 from .styles import STREET_STYLES, STYLES, get_style
 
 Side = Literal["north", "east", "south", "west"]
@@ -54,6 +55,32 @@ def house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, style: St
         info["notes"].append(f"replaced the previous structure '{name}' (not undoable)")
     base.STRUCTURES[name] = s
     return json.dumps(info)
+
+
+def building(name: str, masses: list[dict], style: StyleName = "spruce", chimney: bool = True, seed: int = 0,
+             minecraft_version: McVersion = "26.3") -> str:
+    # The docstring is set below from plan.MASS_FIELDS, so the fields it lists are the ones accepted.
+    s, info = build_plan(name, masses, style, chimney, seed, minecraft_version)
+    if name in base.STRUCTURES:
+        info["notes"].append(f"replaced the previous structure '{name}' (not undoable)")
+    base.STRUCTURES[name] = s
+    return json.dumps(info)
+
+
+building.__doc__ = """Build a building of several masses (blocks of building) from a plan, as a new structure `name`
+(an open structure of that name is replaced, not undoable). Use it for anything house cannot do: an L or T
+shape, a house with a wing, a lean-to shed or kitchen, a hall with side rooms. You design (which masses, how
+big, how tall, which roof, where they attach); it builds every mass properly, lowest first so taller ones
+close the joins, cuts doorways between masses and adds windows, doors, a chimney, ladders and furniture where
+nothing is in the way. masses: a list of objects, the first standing on its own, each later one usually
+attached to an earlier one, sharing that wall (its size counts the shared wall). Fields, all optional:
+""" + "\n".join(f"  {k} (default {v[0]}): {v[1]}" for k, v in MASS_FIELDS.items()) + """
+Example: [{"id": "main", "width": 11, "depth": 7, "storeys": 2},
+          {"id": "wing", "attach_to": "main", "side": "south", "align": "end", "width": 5, "depth": 6},
+          {"id": "shed", "attach_to": "main", "side": "west", "width": 4, "depth": 5, "roof": "lean_to"}]
+Attached masses look best lower than their host: a 1-storey wing on a 2-storey house, or a lean_to. Returns
+every mass's walls, floors and roof height, the doors, doorways and chimneys, and notes on anything that will
+look rough: read the notes, change the plan and call building again with the same name."""
 
 
 def foundation(name: str, x1: int, z1: int, x2: int, z2: int, y: int = 0, style: StyleName = "spruce",
@@ -182,8 +209,8 @@ def planter(name: str = "planter", radius: float = 2.6, style: StreetStyleName =
 
 
 #: Every Cubemason tool, in the order an assistant should meet them.
-TOOLS = [house, list_styles, foundation, storey, roof, window, door, chimney, furnish,
+TOOLS = [house, building, list_styles, foundation, storey, roof, window, door, chimney, furnish,
          street, junction, street_end, lamp, planter]
 #: The ones that change blocks.
-MUTATING = {"house", "foundation", "storey", "roof", "window", "door", "chimney", "furnish",
+MUTATING = {"house", "building", "foundation", "storey", "roof", "window", "door", "chimney", "furnish",
             "street", "junction", "street_end", "lamp", "planter"}

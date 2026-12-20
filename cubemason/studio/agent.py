@@ -31,6 +31,9 @@ Houses
 - Only for what house's options don't cover (an extra window, another door, furniture in a room), use the
   parts (window, door, chimney, storey, roof, furnish) at the coordinates house returned; undo a part if it
   went wrong. Every part takes the same style names.
+- For a building house cannot make (an L or T shape, a house with a wing, a lean-to shed or kitchen, a hall
+  with side rooms), use `building` with a plan of masses instead: one call, then render it and read its
+  notes. To change it, edit the plan and call building again with the same name.
 - When a message starts with "(Context: ...)", the user built that structure in the Build panel: it is open
   and finished; work on it, don't rebuild it unless asked.
 

@@ -196,6 +196,45 @@ def roof(c: Canvas, x1: int, z1: int, x2: int, z2: int, y: int, ridge_axis: str,
     return {"ridge_y": ridge_y, "eaves": (lo, hi), "ends": ends}
 
 
+def lean_to(c: Canvas, x1: int, z1: int, x2: int, z2: int, y: int, down: str, style: Style,
+            overhang: int = 1, end_overhang: int = 1) -> dict:
+    """A low lean-to (shed) roof over the box x1..x2 / z1..z2, starting at y = the height of the walls' top
+    ring, sloping down towards `down`: slabs rising half a block per block from an eave `overhang` out on the
+    low side to the opposite (high) wall, ends `end_overhang` out with a trim verge. The walls are filled up
+    to the roof. Against a taller building, put the high side on its wall. Returns the top height."""
+    along = axis_of(down)                      # the slope runs along this axis
+    u_lo, u_hi = (x1, x2) if along == "x" else (z1, z2)
+    v_lo, v_hi = (z1, z2) if along == "x" else (x1, x2)
+    low_first = down in ("east", "south")      # the low side is the high-coordinate end
+    eave = u_hi + overhang if low_first else u_lo - overhang
+    high = u_lo if low_first else u_hi
+    step = -1 if low_first else 1
+    ends = (v_lo - end_overhang, v_hi + end_overhang)
+    wood = style.roof + "_slab"
+    trim = style.roof_trim + "_slab"
+
+    def put(u: int, yy: int, v: int, st: str) -> None:
+        c.put(*((u, yy, v) if along == "x" else (v, yy, u)), st)
+
+    top = y
+    for i, u in enumerate(range(eave, high + step, step)):
+        h = 2 * y + 1 + i                       # in half blocks: the eave sits on the top half of y
+        yy, half = h // 2, "top" if h % 2 else "bottom"
+        top = max(top, yy)
+        on_wall = u_lo <= u <= u_hi
+        for v in range(ends[0], ends[1] + 1):
+            verge = v in ends
+            wall = on_wall and (v in (v_lo, v_hi) or u == high)
+            if wall:                             # the walls rise to meet the roof
+                for fy in range(y + 1, yy):
+                    put(u, fy, v, style.gable)
+                if half == "top":                # a full block under a top slab looks the same from above
+                    put(u, yy, v, style.gable)
+                    continue
+            put(u, yy, v, f"{trim if verge else wood}[type={half}]")
+    return {"top_y": top}
+
+
 # ------------------------------------------------------------------ chimney
 def chimney(c: Canvas, x: int, z: int, outward: str, y0: int, shoulder_y: int, top_y: int, style: Style) -> None:
     """An outside chimney against a wall: (x, z) = the cell just outside the wall where its stack rises.

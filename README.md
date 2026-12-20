@@ -103,11 +103,19 @@ Renders a house from two sides plus a cut through each floor, in a single image:
 python examples/preview.py OUT_DIR 9 7 2 dark_oak 3   # width depth storeys style seed
 ```
 
+A building plan (see [Buildings from a plan](#buildings-from-a-plan)), from a JSON file
+`{"style": "dark_oak", "masses": [...]}`:
+
+```bash
+python examples/preview_plan.py PLAN.json OUT_DIR
+```
+
 ## Tools
 
 | Tool | Description |
 |---|---|
 | `house` | A complete house: foundation, stone ground floor, timber upper floors (overhanging the long sides), gable roof, windows, door, chimney, furniture and ladders. Returns the positions of every element. |
+| `building` | A building of several masses from a plan: an L or T shape, a house with a wing, a lean-to shed. See below. |
 | `list_styles` | The available styles. |
 | `foundation` | Stone plinth flush with the walls, floor inside. |
 | `storey` | Walls of one storey, `timber` (posts every 4 blocks, infill) or `stone` (timber corners), with the beam ring on top. |
@@ -120,6 +128,26 @@ python examples/preview.py OUT_DIR 9 7 2 dark_oak 3   # width depth storeys styl
 **Coordinates:** x = east, y = up, z = south. Walls are given as a box `x1..x2 / z1..z2` (their outside
 faces). A storey stands on `floor_y`; its walls occupy `floor_y+1 .. floor_y+3` and its beam ring is at
 `floor_y+4`.
+
+### Buildings from a plan
+
+`house` always builds one rectangle. `building` takes a **plan**: a list of masses (blocks of building), the
+first standing on its own and each later one attached to a side of an earlier one, sharing that wall. The AI
+designs (which masses, how big, how tall, which roof); Cubemason builds every mass properly, lowest first so
+taller ones close the joins, cuts doorways between masses and adds windows, doors, a chimney, ladders and
+furniture only where nothing is in the way.
+
+```json
+[{"id": "main", "width": 11, "depth": 7, "storeys": 2},
+ {"id": "wing", "attach_to": "main", "side": "south", "align": "end", "width": 5, "depth": 6},
+ {"id": "shed", "attach_to": "main", "side": "west", "width": 4, "depth": 5, "roof": "lean_to"}]
+```
+
+Each mass takes a size, storeys, `roof` (`gable` or `lean_to`), `walls`, `jetty`, and optionally a `door`,
+`chimney` and `rooms`; the full list with defaults is `MASS_FIELDS` in [cubemason/plan.py](cubemason/plan.py)
+and the tool's description. The result includes **notes** on anything that will look rough (a wing whose roof
+reaches its host's eaves, an even span under a gable): the AI reads them, changes the plan and calls
+`building` again.
 
 ### Streets and street furniture
 
@@ -186,6 +214,7 @@ A project can add styles without changing Cubemason: write them in a JSON file a
 | `cubemason/styles.py` | House and street styles; loading project styles from JSON |
 | `cubemason/parts.py` | Building parts |
 | `cubemason/house.py` | `build_house`: the parts assembled into a house |
+| `cubemason/plan.py` | `build_plan`: a building from a plan of masses |
 | `cubemason/geometry.py` | Hexagons, circles, lines, and each cell's distance from an area's edge |
 | `cubemason/streets.py` | Streets, junctions, dead ends, lamps and planters |
 | `cubemason/tools.py` | The parts exposed as tools |
@@ -193,7 +222,7 @@ A project can add styles without changing Cubemason: write them in a JSON file a
 | `cubemason/studio/app.py` | Cubemason Studio: web server, Build panel, save / open |
 | `cubemason/studio/agent.py` | The AI's instructions and tools in Studio |
 | `cubemason/studio/static/index.html` | The page |
-| `examples/preview.py`, `examples/preview_streets.py` | Preview renders |
+| `examples/preview.py`, `examples/preview_streets.py`, `examples/preview_plan.py` | Preview renders |
 | `tests/` | Builds every style, size and piece; street pieces join cleanly; styles load from JSON; every block exists in the game (needs a client jar); the door; the MCP server; Studio over HTTP |
 
 ### Compatibility note
@@ -210,6 +239,7 @@ Studio (MIT); its license text is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICE
 ## Roadmap
 
 - Buildings beyond the timber house: flat-roofed and polygonal footprints, window bands, balconies
-- More roof shapes: hipped, cross-gabled, dormers
-- Porches and lean-to sheds
+- More roof shapes: hipped, cross-gabled (wings as tall as their host), dormers
+- More masses for plans: towers, porches
+- `house` as a one-mass plan
 - More room types
