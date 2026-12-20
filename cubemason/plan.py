@@ -14,13 +14,15 @@ See MASS_FIELDS and FEATURE_FIELDS for every field and its default.
 """
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass, field
 
-from mcstructure_mcp.structure import DATA_VERSIONS, Structure
+from mcstructure_mcp.structure import Structure
 
-from . import parts, yard
-from .core import DIRS, OPPOSITE, Canvas, axis_of, wall_cells
+from . import yard
+from .core import DIRS, OPPOSITE, axis_of, bay_posts, wall_cells
 from .house import STOREY_HEIGHT, _windows_on
+from . import rooms as room_types
 from .rooms import ROOM_NAMES
 from .styles import ROOF_SHAPES, WALL_KINDS, Style, get_style
 
@@ -374,9 +376,9 @@ def _blocked(masses: list[Mass], m: Mass, x: int, y: int, z: int) -> bool:
     return False
 
 
-def _divide(c: Canvas, m: Mass, i: int, keep: set, notes: list[str]) -> list[tuple[str, tuple]]:
-    """Split storey i of m into its rooms along its length with partition walls and doorways. Returns
-    [(room type, inside box)]."""
+def _divide(m: Mass, i: int, keep: set, notes: list[str]) -> tuple[list, list, list]:
+    """Split storey i of m into its rooms along its length. Returns (rooms [(type, inside box)], partitions
+    [(x1, z1, x2, z2)], doorways in them [(x, z)]); keep gets the cells either side of each doorway."""
     bx1, bz1, bx2, bz2 = m.boxes[i]
     inside = (bx1 + 1, bz1 + 1, bx2 - 1, bz2 - 1)
     rooms = m.rooms[i]
@@ -390,87 +392,44 @@ def _divide(c: Canvas, m: Mass, i: int, keep: set, notes: list[str]) -> list[tup
         notes.append(f"{m.id} storey {i}: room for only {k} of {len(rooms)} rooms ({', '.join(rooms[k:])} left out)")
     rooms = rooms[:k]
     size = (length - (k - 1)) // k
-    out, start = [], lo
-    y = i * STOREY_HEIGHT + 1
+    out, parts_, gaps, start = [], [], [], lo
     for j, room in enumerate(rooms):
         end = hi if j == k - 1 else start + size - 1
-        box = (start, inside[1], end, inside[3]) if along_x else (inside[0], start, inside[2], end)
-        out.append((room, box))
+        out.append((room, (start, inside[1], end, inside[3]) if along_x else (inside[0], start, inside[2], end)))
         if j < k - 1:                            # a partition after this room, with a doorway in it
-            wall = end + 1
-            cells = [(wall, z) for z in range(inside[1], inside[3] + 1)] if along_x else \
-                    [(x, wall) for x in range(inside[0], inside[2] + 1)]
-            free = [p for p in cells if p not in keep]
+            w = end + 1
+            seg = (w, inside[1], w, inside[3]) if along_x else (inside[0], w, inside[2], w)
+            cells = [(w, z) for z in range(inside[1], inside[3] + 1)] if along_x else \
+                    [(x, w) for x in range(inside[0], inside[2] + 1)]
+            # open at the doorway, and wherever the way to a door or a ladder crosses it
+            before = set(keep)
+            free = [p for p in cells if p not in before]
             gap = min(free, key=lambda p: abs(cells.index(p) - len(cells) // 2)) if free else None
-            for p in cells:
-                for yy in range(y, y + 3):
-                    c.put(p[0], yy, p[1], "air" if p == gap or p in keep else m.style.gable)
+            gaps += [p for p in cells if p == gap or p in before]
             if gap:
                 ax, az = (1, 0) if along_x else (0, 1)
                 keep |= {gap, (gap[0] - ax, gap[1] - az), (gap[0] + ax, gap[1] + az)}
-            start = wall + 1
-    return out
+            parts_.append(seg)
+            start = w + 1
+    return out, parts_, gaps
 
 
-def build_plan(name: str, masses: list[dict], style: str | Style = "spruce", chimney: bool = True,
-               seed: int = 0, minecraft_version: str = "26.3",
-               features: list[dict] | None = None) -> tuple[Structure, dict]:
-    """Build a plan (mass dicts, see MASS_FIELDS; feature dicts, see FEATURE_FIELDS) as a new structure.
-    Returns the structure and where everything went, with notes on anything that will look rough."""
-    if minecraft_version not in DATA_VERSIONS:
-        raise ValueError(f"Unknown Minecraft version {minecraft_version!r}. Known: {', '.join(DATA_VERSIONS)}")
+def plan_to_blueprint(masses: list[dict], style: str | Style = "spruce", chimney: bool = True, seed: int = 0,
+                      features: list[dict] | None = None) -> dict:
+    """Lay a plan out as a blueprint: every building with its walls, roof, chimney and ladder; on every floor
+    the openings (doors, windows, doorways), partitions, rooms and furniture; the yard. Nothing is built:
+    construct.construct() builds a blueprint, and the blueprint can be changed in between. Coordinates are
+    the plan's (the first mass at its x, z); construct moves everything to start at 0."""
     notes: list[str] = []
     ms = _parse(masses, style)
     feats = _parse_features(features or [], ms)
     _layout(ms, feats, notes)
-
-    # move everything so the whole site, with room round it, starts at 0
-    door_room = {s: PATH + 1 if any(m.door == s for m in ms) else 0 for s in SIDES}
-    min_x = min([m.x1 - MARGIN - door_room["west"] for m in ms] + [f.x1 - 1 for f in feats])
-    min_z = min([m.z1 - MARGIN - door_room["north"] for m in ms] + [f.z1 - 1 for f in feats])
-    for m in ms:
-        m.x1, m.z1 = m.x1 - min_x, m.z1 - min_z
-        m.boxes = [(a - min_x, b - min_z, c_ - min_x, d - min_z) for a, b, c_, d in m.boxes]
-    for f in feats:
-        f.x1, f.z1 = f.x1 - min_x, f.z1 - min_z
-    size = (max([m.x2 + MARGIN + door_room["east"] + 1 for m in ms] + [f.box[2] + 2 for f in feats]),
-            max(m.top_y for m in ms) + 5,
-            max([m.z2 + MARGIN + door_room["south"] + 1 for m in ms] + [f.box[3] + 2 for f in feats]))
-    s = Structure(size, DATA_VERSIONS[minecraft_version])
-    c = Canvas(s, seed)
-
-    # the yard first, so the paths to the doors are laid over it
-    feature_info = []
-    for f in feats:
-        info = yard.build(c, f.kind, *f.box, ms[0].style, **f.opts)
-        x1, z1, x2, z2 = f.box
-        feature_info.append({"id": f.id, "type": f.kind, "x1": x1, "z1": z1, "x2": x2, "z2": z2, **info})
-
-    # the masses, lowest first: a taller one built later closes the join over a lower one's roof
-    for m in sorted(ms, key=lambda m: (m.top_y, -m.index)):
-        st = m.style
-        parts.foundation(c, *m.box, 0, st)
-        m.posts = []
-        for i, (bx1, bz1, bx2, bz2) in enumerate(m.boxes):
-            info = parts.storey(c, bx1, bz1, bx2, bz2, i * STOREY_HEIGHT, STOREY_HEIGHT, st, kind=m.walls[i],
-                                own_floor=i > 0)
-            m.posts.append(info["posts"])
-        for side in m.jetty_sides:
-            cells = wall_cells(*m.box, side)
-            parts.corbels(c, cells[::2] if len(cells) % 2 else cells[::3], side, STOREY_HEIGHT - 1, st)
-        tx1, tz1, tx2, tz2 = m.boxes[-1]
-        if m.roof == "gable":
-            m.top_y = parts.roof(c, tx1, tz1, tx2, tz2, m.plate, m.ridge, st)["ridge_y"] + 1
-        elif m.roof == "hipped":
-            m.top_y = parts.hipped(c, tx1, tz1, tx2, tz2, m.plate, st)["top_y"]
-        elif m.roof == "flat":
-            m.top_y = parts.flat(c, tx1, tz1, tx2, tz2, m.plate, st)["top_y"]
-        else:
-            m.top_y = parts.lean_to(c, tx1, tz1, tx2, tz2, m.plate, m.slope, st)["top_y"]
+    rng = random.Random(seed)
+    floors = [{"index": i, "openings": [], "partitions": [], "rooms": [], "furniture": []}
+              for i in range(max(m.storeys for m in ms))]
+    keep: dict[str, set[tuple[int, int]]] = {m.id: set() for m in ms}
 
     # doorways through shared walls, on every storey both masses have
-    keep_clear: dict[str, set[tuple[int, int]]] = {m.id: set() for m in ms}
-    doorways = []
     for i, a in enumerate(ms):
         for b in ms[i + 1:]:
             wall = _shared_wall(a, b)
@@ -482,15 +441,11 @@ def build_plan(name: str, masses: list[dict], style: str | Style = "spruce", chi
                 continue
             dx, dz = free[len(free) // 2]
             for k in range(min(a.storeys, b.storeys)):
-                y = k * STOREY_HEIGHT + 1
-                c.put(dx, y, dz, "air")
-                c.put(dx, y + 1, dz, "air")
-                doorways.append({"between": [a.id, b.id], "x": dx, "y": y, "z": dz})
+                floors[k]["openings"].append({"kind": "doorway", "building": a.id, "with": b.id, "x": dx, "z": dz})
             for m in (a, b):
-                keep_clear[m.id] |= {(dx + ex, dz + ez) for ex in (-1, 0, 1) for ez in (-1, 0, 1)}
+                keep[m.id] |= {(dx + ex, dz + ez) for ex in (-1, 0, 1) for ez in (-1, 0, 1)}
 
     # front doors
-    doors = []
     door_avoid: dict[tuple[str, str], set] = {}
     for m in ms:
         if not m.door:
@@ -505,11 +460,11 @@ def build_plan(name: str, masses: list[dict], style: str | Style = "spruce", chi
             continue
         j = min(ok, key=lambda j: abs(j + (n - 1) / 2 - (len(cells) - 1) / 2))
         dx, dz = cells[j]
-        parts.door(c, dx, 1, dz, m.door, m.style, path=PATH, width=n)
-        doors.append({"mass": m.id, "side": m.door, "x": dx, "y": 1, "z": dz, "width": n})
+        floors[0]["openings"].append({"kind": "door", "building": m.id, "x": dx, "z": dz, "side": m.door,
+                                      "width": n})
         door_avoid[(m.id, m.door)] = set(cells[max(0, j - 2):j + n + 2])
         for x, z in cells[j:j + n]:
-            keep_clear[m.id] |= {(x - ox, z - oz), (x - 2 * ox, z - 2 * oz)}
+            keep[m.id] |= {(x - ox, z - oz), (x - 2 * ox, z - 2 * oz)}
             for f in feats:
                 fx1, fz1, fx2, fz2 = f.box
                 if any(fx1 <= x + ox * k <= fx2 and fz1 <= z + oz * k <= fz2 for k in range(1, PATH + 1)):
@@ -532,8 +487,7 @@ def build_plan(name: str, masses: list[dict], style: str | Style = "spruce", chi
             if side != m0.door and not _blocked(ms, m0, mx + ox, 1, mz + oz):
                 m0.chimney = side
                 break
-    chimneys = []
-    chim_sides: set[tuple[str, str]] = set()
+    chimneys: dict[str, dict] = {}
     for m in ms:
         if not m.chimney:
             continue
@@ -543,62 +497,77 @@ def build_plan(name: str, masses: list[dict], style: str | Style = "spruce", chi
         if any(_blocked(ms, m, x + ox, 1, z + oz) for x, z in cells[len(cells) // 2 - 1:len(cells) // 2 + 2]):
             notes.append(f"{m.id}: the {m.chimney} side is taken, no chimney there")
             continue
-        top = m.top_y + 1                                         # 2 above the ridge beam
-        parts.chimney(c, mx + ox, mz + oz, m.chimney, 0, STOREY_HEIGHT, top, m.style)
-        chimneys.append({"mass": m.id, "side": m.chimney, "x": mx + ox, "z": mz + oz, "top_y": top})
-        chim_sides.add((m.id, m.chimney))
+        chimneys[m.id] = {"side": m.chimney, "x": mx + ox, "z": mz + oz}
 
-    # windows wherever the wall is free outside
-    windows = []
+    # windows wherever the wall is free outside, between the posts of a timber frame
     for m in ms:
         for i, box in enumerate(m.boxes):
-            y = i * STOREY_HEIGHT + 2
             kind = m.walls[i]
             for side in SIDES:
                 cells = wall_cells(*box, side)
+                posts = [cells[k] for k in (bay_posts(len(cells), 4) if kind == "timber" else [0, len(cells) - 1])]
                 ox, oz = DIRS[side]
+                y = i * STOREY_HEIGHT + 2
                 avoid = {p for p in cells if _blocked(ms, m, p[0] + ox, y + 1, p[1] + oz)}
                 avoid |= {cells[j + k] for j, p in enumerate(cells) if p in avoid for k in (-1, 1)
                           if 0 <= j + k < len(cells)}
                 if i == 0:
                     avoid |= door_avoid.get((m.id, side), set())
-                if (m.id, side) in chim_sides:
+                if m.id in chimneys and chimneys[m.id]["side"] == side:
                     mid, reach = len(cells) // 2, 2 if i == 0 else 1
                     avoid |= {cells[j] for j in range(max(0, mid - reach), min(len(cells), mid + reach + 1))}
-                for (wx, wz), w in _windows_on(cells, m.posts[i][side], avoid, kind == "timber"):
-                    parts.window(c, wx, y, wz, side, m.style, width=w, height=1 if kind == "stone" else 2)
-                    windows.append({"mass": m.id, "storey": i, "side": side, "x": wx, "y": y, "z": wz,
-                                    "width": w})
+                for (wx, wz), w in _windows_on(cells, posts, avoid, kind == "timber"):
+                    floors[i]["openings"].append({"kind": "window", "building": m.id, "x": wx, "z": wz,
+                                                  "side": side, "width": w, "height": 1 if kind == "stone" else 2})
 
-    # ladders up through the upper floors in a free inside corner; then rooms and their furniture
-    furniture = {}
+    # ladders up through the floors in a free inside corner, then rooms, partitions and furniture
+    ladders: dict[str, dict] = {}
     for m in ms:
-        keep = keep_clear[m.id]
+        k = keep[m.id]
+        taken: set[tuple[int, int]] = set()
         if m.storeys > 1:
             corners = [(m.x1 + 1, m.z1 + 1, "south"), (m.x2 - 1, m.z1 + 1, "south"),
                        (m.x1 + 1, m.z2 - 1, "north"), (m.x2 - 1, m.z2 - 1, "north")]
-            lx, lz, face = next((p for p in corners if p[:2] not in keep), corners[0])
-            for i in range(1, m.storeys):
-                parts.ladder(c, lx, lz, face, i * STOREY_HEIGHT - 3, i * STOREY_HEIGHT)
-            keep |= {(lx, lz), (lx + 1, lz), (lx - 1, lz), (lx, lz + 1), (lx, lz - 1)}
-        furniture[m.id] = {}
+            lx, lz, face = next((p for p in corners if p[:2] not in k), corners[0])
+            ladders[m.id] = {"x": lx, "z": lz, "facing": face}
+            taken.add((lx, lz))
+            k |= {(lx + 1, lz), (lx - 1, lz), (lx, lz + 1), (lx, lz - 1)}
         for i in range(m.storeys):
-            floor_keep = set(keep)
-            placed = {}
-            for room, box in _divide(c, m, i, floor_keep, notes):
-                placed[room] = parts.furnish(c, *box, i * STOREY_HEIGHT, m.style, room, keep_clear=floor_keep)
-            furniture[m.id][i] = placed
+            floor_keep = set(k)
+            rooms, partitions, gaps = _divide(m, i, floor_keep, notes)
+            fl = floors[i]
+            fl["partitions"] += [{"building": m.id, "x1": a, "z1": b, "x2": c, "z2": d} for a, b, c, d in partitions]
+            fl["openings"] += [{"kind": "doorway", "building": m.id, "x": x, "z": z} for x, z in gaps]
+            wall_taken = taken | {(x, z) for a, b, c, d in partitions
+                                  for x in range(a, c + 1) for z in range(b, d + 1)}
+            for room, box in rooms:
+                fl["rooms"].append({"building": m.id, "type": room, "x": (box[0] + box[2]) // 2,
+                                    "z": (box[1] + box[3]) // 2})
+                for p in room_types.arrange(box, room, rng, wall_taken, floor_keep):
+                    fl["furniture"].append({"building": m.id, **p})
 
-    summary = {
-        "name": name, "size": size, "style": ms[0].style.name,
-        "masses": [{
-            "id": m.id, "attached_to": m.host.id if m.host else None, "side": m.side, "style": m.style.name,
-            "walls": {"x1": m.x1, "z1": m.z1, "x2": m.x2, "z2": m.z2}, "storeys": m.storeys,
-            "wall_kinds": m.walls, "floors_y": [i * STOREY_HEIGHT for i in range(m.storeys)], "roof": m.roof,
-            **({"ridge": m.ridge} if m.roof == "gable" else {"slope": m.slope} if m.roof == "lean_to" else {}),
-            "roof_plate_y": m.plate, "top_y": m.top_y, "jetty": m.jetty_sides, "rooms": m.rooms,
+    return {
+        "version": 1, "style": ms[0].style.name, "seed": seed, "notes": notes,
+        "buildings": [{
+            "id": m.id, "style": m.style.name, "box": list(m.box), "storeys": m.storeys, "walls": m.walls,
+            "jetty": m.jetty_sides,
+            "roof": {"shape": m.roof, **({"ridge": m.ridge} if m.roof == "gable" else
+                                        {"slope": m.slope} if m.roof == "lean_to" else {})},
+            "chimney": chimneys.get(m.id), "ladder": ladders.get(m.id),
+            "attached_to": m.host.id if m.host else None, "side": m.side,
         } for m in ms],
-        "features": feature_info, "doors": doors, "doorways": doorways, "chimneys": chimneys,
-        "windows": len(windows), "furniture": furniture, "notes": notes, "blocks": len(s.blocks),
+        "floors": floors,
+        "yard": [{"id": f.id, "type": f.kind, "box": list(f.box), **f.opts} for f in feats],
     }
-    return s, summary
+
+
+def build_plan(name: str, masses: list[dict], style: str | Style = "spruce", chimney: bool = True,
+               seed: int = 0, minecraft_version: str = "26.3",
+               features: list[dict] | None = None) -> tuple[Structure, dict]:
+    """A plan straight to 3D: plan_to_blueprint, then construct. Returns the structure and where everything
+    went (info["blueprint"] is the blueprint it was built from), with notes on anything that will look rough."""
+    from .construct import construct
+    bp = plan_to_blueprint(masses, style, chimney, seed, features)
+    s, info = construct(bp, name, minecraft_version)
+    info["blueprint"] = bp
+    return s, info

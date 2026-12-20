@@ -132,7 +132,7 @@ def test_rooms_divide_a_floor():
     s, info = build_plan("t", [{"width": 13, "depth": 7, "rooms": [["shop", "bakery", "storage"]]}])
     placed = info["furniture"]["m0"][0]
     assert set(placed) == {"shop", "bakery", "storage"}
-    assert "smoker" in placed["bakery"] and "counter" in placed["shop"]
+    assert "oven" in placed["bakery"] and "counter" in placed["shop"]
     w = info["masses"][0]["walls"]
     # two partitions across the room, each with a doorway
     gable = get_style("spruce").gable
