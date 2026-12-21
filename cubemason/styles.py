@@ -33,11 +33,16 @@ class Style:
     light: str                 # lantern id
     path: str                  # the path to the door
     # construction: how the building is put together, not only what it is made of
-    ground_walls: str = "stone"     # wall kind of the ground floor: timber, stone, log, plaster or brick
+    ground_walls: str = "stone"     # wall kind of the ground floor (WALL_KINDS)
     upper_walls: str = "timber"     # wall kind of the floors above
     roof_shape: str = "gable"       # the default roof: gable, hipped, flat or lean_to
     corner: str | None = None       # corner blocks of stone, plaster and brick walls (None: timber posts)
     beam: str | None = None         # the band at each floor level round the outside (None: timber beams)
+    # extras used by balconies, atria, terraces, open entrances, spires and fins (None: made from the above)
+    railing: str | None = None      # railings: a fence, bars or pane id (None: the door's wood as a fence)
+    accent: str | None = None       # crowns and spires; trim where there is no band (None: corner/stone)
+    glow: str | None = None         # light set into crowns and balcony decks (None: the style's lantern)
+    finial: str | None = None       # the tip of a spire or a fin (None: none)
 
 
 #: Wall kinds a style (or a plan) can use, with how they look.
@@ -47,6 +52,7 @@ WALL_KINDS = {
     "log": "a log cabin: logs lying along the walls, crossed at the corners",
     "plaster": "the style's infill as a smooth wall, corners as the style has them",
     "brick": "the style's stone with quoins: corner blocks alternating with the wall",
+    "panel": "the style's infill between slim pilasters (its corner block) every three blocks",
 }
 ROOF_SHAPES = ("gable", "hipped", "flat", "lean_to")
 

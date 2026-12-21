@@ -645,6 +645,7 @@ function selectKind(b) {
   kind = b.dataset.k;
   document.querySelectorAll(".kinds .seg button").forEach(x => x.classList.toggle("on", x === b));
   if (PLUGIN_KINDS[kind]) pluginForm(PLUGIN_KINDS[kind]);
+  $("buildBtn").textContent = $("bpMode").checked && !noBlueprint() ? "Lay out blueprint" : "Build";
   document.querySelectorAll(".fields").forEach(f => f.classList.toggle("on", f.dataset.for.split(" ").includes(kind)));
   if (!$("bName").value || $("bName").value === DEFAULT_NAMES[old]) $("bName").value = DEFAULT_NAMES[kind];
   $("buildMsg").textContent = "";
@@ -670,7 +671,8 @@ function pluginForm(k) {
   const box = $("pluginFields");
   box.dataset.for = k.kind;
   box.innerHTML = k.fields.filter(f => f.name !== "seed").map(f => {
-    const id = "pf_" + f.name, label = esc(f.name.replaceAll("_", " ")), tip = f.help ? ` title="${esc(f.help)}"` : "";
+    const words = f.name.replaceAll("_", " ");
+    const id = "pf_" + f.name, label = esc(words[0].toUpperCase() + words.slice(1)), tip = f.help ? ` title="${esc(f.help)}"` : "";
     let input;
     if (f.choices) input = `<select id="${id}">${f.choices.map(c =>
       `<option${String(c) === String(f.default) ? " selected" : ""}>${esc(String(c))}</option>`).join("")}</select>`;
@@ -723,7 +725,12 @@ async function buildHouse() {
   finally { $("buildBtn").disabled = $("variantBtn").disabled = running; }
 }
 // in blueprint mode a plan is laid out as a blueprint first; everything else is built straight away
-function buildOrLayOut() { return $("bpMode").checked ? layoutPlan() : buildHouse(); }
+// a plugin's kind without a blueprint is always built straight away
+function noBlueprint() { return PLUGIN_KINDS[kind] && !PLUGIN_KINDS[kind].blueprint; }
+function buildOrLayOut() {
+  if (noBlueprint()) { if ($("bpMode").checked) showView("3d"); return buildHouse(); }
+  return $("bpMode").checked ? layoutPlan() : buildHouse();
+}
 $("buildBtn").onclick = buildOrLayOut;
 $("variantBtn").onclick = () => { $("bSeed").value = Math.floor(Math.random() * 10000); buildOrLayOut(); };
 
@@ -997,13 +1004,51 @@ function clone(o) { return JSON.parse(JSON.stringify(o)); }
 function snap() { bpUndoStack.push(JSON.stringify(BP)); if (bpUndoStack.length > 60) bpUndoStack.shift(); bpDirty = true; }
 function bpNote(text, err) { $("bpMsg").textContent = text || ""; $("bpMsg").style.color = err ? "#ffb0a8" : HOT; }
 
-// ---- geometry, the same rules as construct.py
+// ---- geometry, the same rules as construct.py and footprint.py
 function bld(id) { return BP.buildings.find(b => b.id === id); }
 function boxOf(b, i) {
-  const [x1, z1, x2, z2] = b.box, j = i > 0 ? (b.jetty || []) : [];
-  return [x1 - j.includes("west"), z1 - j.includes("north"), x2 + j.includes("east"), z2 + j.includes("south")];
+  const [x1, z1, x2, z2] = b.box, j = i > 0 ? (b.jetty || []) : [], s = i > 0 && b.storeys > 1 ? (b.setback || {}) : {};
+  const box = [x1 - j.includes("west") + (s.west || 0), z1 - j.includes("north") + (s.north || 0),
+               x2 + j.includes("east") - (s.east || 0), z2 + j.includes("south") - (s.south || 0)];
+  return box[2] - box[0] < 2 || box[3] - box[1] < 2 ? b.box : box;
 }
 function insideOf(b, i) { const [x1, z1, x2, z2] = boxOf(b, i); return [x1 + 1, z1 + 1, x2 - 1, z2 - 1]; }
+// the cells of a shape fitted into a box: box, hex, octagon or round (footprint.shape_cells)
+function shapeCells(box, shape, points, cut) {
+  const [x1, z1, x2, z2] = box, w = x2 - x1 + 1, d = z2 - z1 + 1, cx = (x1 + x2) / 2, cz = (z1 + z2) / 2;
+  const a = (w - 1) / 2, b = (d - 1) / 2, E = 1e-6, out = new Set();
+  for (let x = x1; x <= x2; x++) for (let z = z1; z <= z2; z++) {
+    const dx = Math.abs(x - cx), dz = Math.abs(z - cz);
+    let ok = true;
+    if (shape === "hex") {
+      const ew = (points || (w >= d ? "ew" : "ns")) === "ew";
+      const [along, across, half, depth] = ew ? [dx, dz, a, b] : [dz, dx, b, a];
+      ok = depth <= 0 || along <= half - (half / 2) * (across / depth) + E;
+    } else if (shape === "octagon") ok = dx + dz <= a + b - (cut != null ? cut : Math.max(1, Math.floor(Math.min(w, d) / 4))) + E;
+    else if (shape === "round") ok = (dx / (a + .5)) ** 2 + (dz / (b + .5)) ** 2 <= 1 + E;
+    if (ok) out.add(x + "," + z);
+  }
+  return out;
+}
+const _cellCache = new Map();
+function cellsOf(b, i) {
+  // the floor cells of storey i, walls included (construct.Building.cells)
+  const box = boxOf(b, i), shape = b.shape || "box";
+  const key = JSON.stringify([box, b.box, shape, b.points, b.cut, i > 0 && (b.jetty || []).length]);
+  if (_cellCache.has(key)) return _cellCache.get(key);
+  let cells;
+  if (shape === "box" || (i > 0 && (b.jetty || []).length)) cells = shapeCells(box, "box");
+  else {
+    const whole = shapeCells(b.box, shape, b.points, b.cut);
+    cells = new Set([...whole].filter(k => { const [x, z] = k.split(",").map(Number); return inBox(box, x, z); }));
+  }
+  if (_cellCache.size > 400) _cellCache.clear();
+  _cellCache.set(key, cells);
+  return cells;
+}
+function outSides(cells, x, z) { return ["north", "east", "south", "west"].filter(s => !cells.has((x + DIR[s][0]) + "," + (z + DIR[s][1]))); }
+function edgeOf(cells) { return [...cells].map(k => k.split(",").map(Number)).filter(([x, z]) => outSides(cells, x, z).length); }
+function innerOf(b, i) { const c = cellsOf(b, i), e = new Set(edgeOf(c).map(p => p + "")); return new Set([...c].filter(k => !e.has(k))); }
 function wallCells(box, side) {
   const [x1, z1, x2, z2] = box, out = [];
   if (side === "south") for (let x = x1; x <= x2; x++) out.push([x, z2]);
@@ -1012,18 +1057,127 @@ function wallCells(box, side) {
   if (side === "west") for (let z = z1; z <= z2; z++) out.push([x1, z]);
   return out;
 }
-function wallSide(b, i, x, z) {
-  for (const s of ["north", "east", "south", "west"]) {
-    const c = wallCells(boxOf(b, i), s);
-    if (c.slice(1, -1).some(p => p[0] === x && p[1] === z)) return s;
-  }
-  return null;
+// ---- walls by faces (footprint.Walls): the shape's outline as a polygon; each wall cell belongs to its
+// nearest face; corners are the cells nearest the polygon's corners; a slanted face steps like a staircase
+const R9 = v => Math.round(v * 1e9) / 1e9;
+function shapePolygon(box, shape, points, cut) {
+  const [x1, z1, x2, z2] = box, w = x2 - x1 + 1, d = z2 - z1 + 1, cx = (x1 + x2) / 2, cz = (z1 + z2) / 2, a = (w - 1) / 2, b = (d - 1) / 2;
+  if (shape === "hex") return (points || (w >= d ? "ew" : "ns")) === "ew"
+    ? [[x1, cz], [cx - a / 2, z1], [cx + a / 2, z1], [x2, cz], [cx + a / 2, z2], [cx - a / 2, z2]]
+    : [[cx, z1], [x2, cz - b / 2], [x2, cz + b / 2], [cx, z2], [x1, cz + b / 2], [x1, cz - b / 2]];
+  if (shape === "octagon") { const k = cut != null ? cut : Math.max(1, Math.floor(Math.min(w, d) / 4));
+    return [[x1 + k, z1], [x2 - k, z1], [x2, z1 + k], [x2, z2 - k], [x2 - k, z2], [x1 + k, z2], [x1, z2 - k], [x1, z1 + k]]; }
+  if (shape === "round") return Array.from({ length: 12 }, (_, i) => [cx + a * Math.cos((15 + 30 * i) * Math.PI / 180), cz + b * Math.sin((15 + 30 * i) * Math.PI / 180)]);
+  return [[x1, z1], [x2, z1], [x2, z2], [x1, z2]];
 }
+function clipPolygon(poly, box) {
+  const [x1, z1, x2, z2] = box, E = 1e-6;
+  const atX = (p, q, x) => [x, p[1] + (x - p[0]) / (q[0] - p[0]) * (q[1] - p[1])], atZ = (p, q, z) => [p[0] + (z - p[1]) / (q[1] - p[1]) * (q[0] - p[0]), z];
+  for (const [inside, cross] of [[p => p[0] >= x1 - E, (p, q) => atX(p, q, x1)], [p => p[0] <= x2 + E, (p, q) => atX(p, q, x2)],
+                                 [p => p[1] >= z1 - E, (p, q) => atZ(p, q, z1)], [p => p[1] <= z2 + E, (p, q) => atZ(p, q, z2)]]) {
+    const out = [];
+    poly.forEach((cur, i) => { const prev = poly[(i - 1 + poly.length) % poly.length];
+      if (inside(cur)) { if (!inside(prev)) out.push(cross(prev, cur)); out.push(cur); } else if (inside(prev)) out.push(cross(prev, cur)); });
+    poly = out; if (!poly.length) break;
+  }
+  return poly;
+}
+function segDist(p, a, b) {
+  const ax = b[0] - a[0], az = b[1] - a[1], n = ax * ax + az * az;
+  const t = n === 0 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * ax + (p[1] - a[1]) * az) / n));
+  return Math.hypot(p[0] - a[0] - t * ax, p[1] - a[1] - t * az);
+}
+const cmpCell = (p, q) => p[0] - q[0] || p[1] - q[1];
+function makeWalls(cells, polygon) {
+  const rim = edgeOf(cells), E = 1e-6;
+  let pts = polygon.filter((p, i) => Math.hypot(p[0] - polygon[(i - 1 + polygon.length) % polygon.length][0], p[1] - polygon[(i - 1 + polygon.length) % polygon.length][1]) > E);
+  if (!pts.length) pts = polygon;
+  const cen = [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length];
+  const faces = pts.map((a, i) => {
+    const b = pts[(i + 1) % pts.length], dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz) || 1;
+    let nx = dz / len, nz = -dx / len;
+    if (nx * ((a[0] + b[0]) / 2 - cen[0]) + nz * ((a[1] + b[1]) / 2 - cen[1]) < 0) { nx = -nx; nz = -nz; }
+    const side = Math.abs(nx) > Math.abs(nz) + E ? (nx > 0 ? "east" : "west") : (nz > 0 ? "south" : "north");
+    return { a, b, side, straight: Math.abs(nx) < E || Math.abs(nz) < E, right: [nz, -nx], cells: [] };
+  });
+  const faceOf = new Map(), corners = new Set();
+  for (const c of rim) {
+    let best = 0, bd = Infinity;
+    faces.forEach((f, k) => { const d = R9(segDist(c, f.a, f.b)); if (d < bd) { bd = d; best = k; } });
+    faceOf.set(c + "", best);
+  }
+  for (const v of pts) if (rim.length) {
+    const best = rim.reduce((m, c) => { const d = R9(Math.hypot(c[0] - v[0], c[1] - v[1])), md = R9(Math.hypot(m[0] - v[0], m[1] - v[1]));
+      return d < md || (d === md && cmpCell(c, m) < 0) ? c : m; });
+    corners.add(best + "");
+  }
+  faces.forEach((f, k) => {
+    const own = new Map(rim.filter(c => faceOf.get(c + "") === k).map(c => [c + "", c]));
+    for (const key of corners) { const c = key.split(",").map(Number);
+      if (Math.hypot(c[0] - f.a[0], c[1] - f.a[1]) < 1.5 || Math.hypot(c[0] - f.b[0], c[1] - f.b[1]) < 1.5) own.set(key, c); }
+    const proj = c => R9(c[0] * f.right[0] + c[1] * f.right[1]);
+    f.cells = [...own.values()].sort((p, q) => proj(p) - proj(q) || cmpCell(p, q));
+  });
+  const rimSet = new Set(rim.map(c => c + ""));
+  const W = {
+    faces, corners, faceOf,
+    face(x, z) { const k = faceOf.get(x + "," + z); return k == null ? null : faces[k]; },
+    side(x, z) {
+      if (!rimSet.has(x + "," + z) || corners.has(x + "," + z)) return null;
+      const out = outSides(cells, x, z);
+      if (out.length === 1) return out[0];
+      const f = W.face(x, z);
+      return f && out.includes(f.side) ? f.side : null;
+    },
+    run(x, z, width) {
+      const f = W.face(x, z); if (!f || !W.side(x, z)) return null;
+      const list = f.cells.filter(c => !corners.has(c + "")), i = list.findIndex(c => c[0] === x && c[1] === z);
+      if (i < 0) return null;
+      const seq = list.slice(i, i + width);
+      return seq.length === width && seq.every(c => W.side(c[0], c[1])) ? seq : null;
+    },
+  };
+  return W;
+}
+const _wallsCache = new Map();
+function wallsOf(b, i) {
+  const box = boxOf(b, i), jet = i > 0 && (b.jetty || []).length, cells = cellsOf(b, i);
+  const key = JSON.stringify([box, b.box, b.shape, b.points, b.cut, jet]);
+  if (_wallsCache.has(key)) return _wallsCache.get(key);
+  let poly = shapePolygon(jet ? box : b.box, jet ? "box" : (b.shape || "box"), b.points, b.cut);
+  if (!jet && JSON.stringify(box) !== JSON.stringify(b.box)) poly = clipPolygon(poly, box);
+  const w = makeWalls(cells, poly);
+  if (_wallsCache.size > 200) _wallsCache.clear();
+  _wallsCache.set(key, w);
+  return w;
+}
+function wallSide(b, i, x, z) {
+  // the side a wall cell faces; null for a corner or a cell not on a wall
+  if (i >= b.storeys) return null;
+  return wallsOf(b, i).side(x, z);
+}
+function openingCells(o, b, i) {
+  // the wall cells an opening takes, along its face (a slanted face steps)
+  const n = o.kind === "doorway" ? 1 : openingWidth(o);
+  return (b && wallsOf(b, i).run(o.x, o.z, n)) || [[o.x, o.z]];
+}
+function outline(cells, attrs) {
+  // the outline of a set of cells: a segment on every side that faces out
+  let d = "";
+  for (const k of cells) {
+    const [x, z] = k.split(",").map(Number);
+    for (const s of outSides(cells, x, z))
+      d += s === "north" ? `M${x},${z}h1` : s === "south" ? `M${x},${z + 1}h1` : s === "west" ? `M${x},${z}v1` : `M${x + 1},${z}v1`;
+  }
+  return `<path d="${d}" fill="none" ${attrs}/>`;
+}
+function cellsPath(cells) { let d = ""; for (const k of cells) { const [x, z] = k.split(",").map(Number); d += `M${x},${z}h1v1h-1z`; } return d; }
 function inBox(box, x, z) { return x >= box[0] && x <= box[2] && z >= box[1] && z <= box[3]; }
+const FLOOR_LISTS = ["openings", "partitions", "rooms", "furniture", "balconies", "voids"];
 function floorOf(i) {
-  while (BP.floors.length <= i) BP.floors.push({ index: BP.floors.length, openings: [], partitions: [], rooms: [], furniture: [] });
+  while (BP.floors.length <= i) BP.floors.push({ index: BP.floors.length, openings: [], partitions: [], rooms: [], furniture: [], balconies: [], voids: [] });
   const f = BP.floors[i];
-  for (const k of ["openings", "partitions", "rooms", "furniture"]) f[k] = f[k] || [];
+  for (const k of FLOOR_LISTS) f[k] = f[k] || [];
   return f;
 }
 function partCells(p) {
@@ -1036,14 +1190,14 @@ function pieceCells(p) {
   if (p.type === "lamp") return [];
   if (p.type === "rug") { const o = []; for (let i = 0; i < (p.w || 1); i++) for (let j = 0; j < (p.d || 1); j++) o.push([p.x + i, p.z + j]); return o; }
   const f = DIR[p.facing || "south"], r = DIR[TURN[p.facing || "south"]];
-  return (FOOT[p.type] || [[0, 0]]).map(([fw, rt]) => [p.x + fw * f[0] + rt * r[0], p.z + fw * f[1] + rt * r[1]]);
+  const foot = FOOT[p.type] || (cat && cat.furniture[p.type] && cat.furniture[p.type].cells) || [[0, 0]];
+  return foot.map(([fw, rt]) => [p.x + fw * f[0] + rt * r[0], p.z + fw * f[1] + rt * r[1]]);
 }
 function regions(b, i, f) {
   // the rooms: free floor split by partitions, named by the marker inside (construct.room_regions)
-  const [x1, z1, x2, z2] = insideOf(b, i), walls = new Set();
+  const walls = new Set();
   for (const p of f.partitions) if (p.building === b.id) for (const [x, z] of partCells(p)) walls.add(x + "," + z);
-  const todo = new Set();
-  for (let x = x1; x <= x2; x++) for (let z = z1; z <= z2; z++) if (!walls.has(x + "," + z)) todo.add(x + "," + z);
+  const todo = new Set([...innerOf(b, i)].filter(k => !walls.has(k)));
   const out = [];
   while (todo.size) {
     const start = todo.values().next().value, cells = [start], q = [start];
@@ -1119,11 +1273,28 @@ function drawSite() {
       roof = `<path d="M${top[0]},${top[1]} L${a[0]},${a[1]} L${e[0]},${a[1]} L${top[2] + 1},${top[1]} M${top[0]},${top[3] + 1} L${a[0]},${e[1]} L${e[0]},${e[1]} L${top[2] + 1},${top[3] + 1} M${a[0]},${a[1]} L${a[0]},${e[1]} M${e[0]},${a[1]} L${e[0]},${e[1]}" fill="none" stroke="${c}" stroke-width=".06" stroke-dasharray=".4 .15"/>`;
     }
     if (r.shape === "lean_to") { const [dx, dz] = DIR[r.slope || "south"]; roof = `<line x1="${cx - dx * w / 3}" y1="${cz - dz * d / 3}" x2="${cx + dx * w / 3}" y2="${cz + dz * d / 3}" stroke="${c}" stroke-width=".08" marker-end="url(#arrow)"/>`; }
-    if (r.shape === "flat") roof = rect(x1 + .5, z1 + .5, w - 1, d - 1, `fill="none" stroke="${c}" stroke-width=".05" stroke-dasharray=".3 .15"`);
+    const shaped = (b.shape || "box") !== "box", ground = cellsOf(b, 0), upper = cellsOf(b, b.storeys - 1);
+    if (r.shape === "flat" && !shaped) roof = rect(x1 + .5, z1 + .5, w - 1, d - 1, `fill="none" stroke="${c}" stroke-width=".05" stroke-dasharray=".3 .15"`);
+    if (r.shape === "flat" && r.spire) roof += `<circle cx="${cx}" cy="${cz}" r="${r.spire > 1 ? 2.3 : 1.6}" fill="none" stroke="${c}" stroke-width=".07"/><circle cx="${cx}" cy="${cz}" r=".25" fill="${c}"/>`;
+    else if (r.shape === "flat" && r.garden) roof += `<circle cx="${cx}" cy="${cz}" r="1.6" fill="none" stroke="${c}" stroke-width=".05" stroke-dasharray=".15 .1"/>`;
     const jet = b.storeys > 1 && (b.jetty || []).length ? rect(top[0], top[1], top[2] - top[0] + 1, top[3] - top[1] + 1, `fill="none" stroke="${DIMINK}" stroke-width=".05" stroke-dasharray=".25 .15"`) : "";
+    const back = b.storeys > 1 && upper.size < ground.size ? outline(upper, `stroke="${DIMINK}" stroke-width=".07" stroke-dasharray=".25 .15"`) : "";
     const ch = b.chimney ? rect(b.chimney.x, b.chimney.z, 1, 1, `fill="${INK}"`) : "";
-    s += `<g ${selAttr("building", i)}>${rect(x1, z1, w, d, `fill="url(#hatch)" stroke="${c}" stroke-width=".14"`)}${jet}${roof}${ch}` +
-      txt(cx, cz - .45, b.id, .55) + txt(cx, cz + .3, `${b.storeys} fl · ${r.shape}${r.ridge ? " " + r.ridge : ""}`, .34) + `</g>` +
+    let fin = "";
+    if (b.fins) {
+      const cells = [...ground].map(k => k.split(",").map(Number)), long = w >= d;
+      const mid = long ? Math.round((z1 + z2) / 2) : Math.round((x1 + x2) / 2), row = cells.filter(([x, z]) => (long ? z : x) === mid);
+      const ends = long ? [[Math.min(...row.map(p => p[0])) - 1, mid], [Math.max(...row.map(p => p[0])) + 1, mid]]
+                        : [[mid, Math.min(...row.map(p => p[1])) - 1], [mid, Math.max(...row.map(p => p[1])) + 1]];
+      fin = ends.map(([fx, fz]) => rect(fx + .2, fz + .2, .6, .6, `fill="${c}"`)).join("");
+    }
+    const plinth = b.plinth ? `<path d="${cellsPath(ground)}" fill="none" stroke="${DIMINK}" stroke-width="${b.plinth * .9}" stroke-opacity=".35"/>` : "";
+    const body = shaped ? `${plinth}<path d="${cellsPath(ground)}" fill="url(#hatch)"/>${outline(ground, `stroke="${c}" stroke-width=".14"`)}` +
+                          rect(x1, z1, w, d, `fill="transparent" stroke="${DIMINK}" stroke-width=".03" stroke-dasharray=".1 .2"`)
+                        : plinth + rect(x1, z1, w, d, `fill="url(#hatch)" stroke="${c}" stroke-width=".14"`);
+    const label = `${b.storeys} fl${(b.storey_height || 4) !== 4 ? " × " + b.storey_height : ""} · ${shaped ? b.shape + " · " : ""}${r.shape}${r.ridge ? " " + r.ridge : ""}`;
+    s += `<g ${selAttr("building", i)}>${body}${jet}${back}${roof}${ch}${fin}` +
+      txt(cx, cz - .45, b.id, .55) + txt(cx, cz + .3, label, .34) + `</g>` +
       dims(b.box) + handles("building", i, b.box);
   });
   for (const o of floorOf(0).openings.filter(o => o.kind === "door")) {
@@ -1135,13 +1306,52 @@ function drawSite() {
   return s + objectsSvg();
 }
 
+function openingWidth(o) {
+  // as construct() allows: an open entrance or a window up to 5, a door with leaves 2
+  const most = (o.kind === "door" && o.leaf === false) || o.kind === "window" ? 5 : 2;
+  return Math.max(1, Math.min(most, o.width || 1));
+}
+function balconyCells(o, b, i) {
+  const side = wallSide(b, i, o.x, o.z); if (!side) return null;
+  const [ox, oz] = DIR[side], [ax, az] = DIR[ALONG[side]], w = o.width || 5, dpt = o.depth || 3, lo = -Math.floor(w / 2), cells = new Set();
+  for (let k = lo; k < lo + w; k++) for (let d = 1; d <= dpt; d++) cells.add((o.x + ax * k + ox * d) + "," + (o.z + az * k + oz * d));
+  return { side, cells, ends: [[o.x + ax * lo, o.z + az * lo], [o.x + ax * (lo + w - 1), o.z + az * (lo + w - 1)]], ox, oz, ax, az, lo, w, dpt };
+}
+function balconySvg(o, b, i, k) {
+  const g = balconyCells(o, b, i), c = hl("balcony", k);
+  if (!g) return `<g ${selAttr("balcony", k)}>${rect(o.x, o.z, 1, 1, `fill="none" stroke="#ffb0a8" stroke-width=".1"`)}</g>`;
+  // railings on the sides (and across the front unless it is an open landing)
+  const { ox, oz, ax, az, lo, w, dpt } = g, line = (x1, z1, x2, z2) => `<line x1="${x1}" y1="${z1}" x2="${x2}" y2="${z2}" stroke="${c}" stroke-width=".12"/>`;
+  const p = (k2, d) => [o.x + ax * k2 + ox * d, o.z + az * k2 + oz * d];
+  const corner = (k2, d) => { const [x, z] = p(k2, d); return [x + .5 + (ax * (k2 < 0 ? -.5 : .5)) + ox * .5, z + .5 + (az * (k2 < 0 ? -.5 : .5)) + oz * .5]; };
+  const [a1, a2] = [corner(lo, 0), corner(lo, dpt)], [b1, b2] = [corner(lo + w - 1, 0), corner(lo + w - 1, dpt)];
+  return `<g ${selAttr("balcony", k)}><path d="${cellsPath(g.cells)}" fill="#24589f" fill-opacity=".55"/>` +
+    outline(g.cells, `stroke="${c}" stroke-width=".05"`) + line(...a1, ...a2) + line(...b1, ...b2) + (o.open ? "" : line(...a2, ...b2)) +
+    txt(o.x + .5 + ox * (dpt / 2 + .5), o.z + .5 + oz * (dpt / 2 + .5), o.open ? "landing" : "balcony", .3, `fill="${c}"`) + `</g>`;
+}
 function openingSvg(o, b, i, k) {
   const side = wallSide(b, i, o.x, o.z), sel = bpSel && bpSel.kind === "opening" && bpSel.i === k, c = sel ? HOT : INK;
   if (!side) {                                            // a doorway in a partition (or a shared wall)
     return `<g ${selAttr("opening", k)}>${rect(o.x + .1, o.z + .1, .8, .8, `fill="${PAPER}" stroke="${c}" stroke-width=".05" stroke-dasharray=".15 .1"`)}</g>`;
   }
-  const n = o.kind === "doorway" ? 1 : Math.max(1, Math.min(2, o.width || 1)), [ox, oz] = DIR[side], [ax, az] = DIR[ALONG[side]];
+  const n = o.kind === "doorway" ? 1 : openingWidth(o), [ox, oz] = DIR[side], [ax, az] = DIR[ALONG[side]];
   let g = "";
+  const face = wallsOf(b, i).face(o.x, o.z);
+  if (o.kind === "window" && face && !face.straight) {        // a slanted face: glass in each stepped cell
+    for (const [x, z] of openingCells(o, b, i)) {
+      const s = wallSide(b, i, x, z) || side, hor = DIR[s][1] !== 0;
+      g += rect(x, z, 1, 1, `fill="${PAPER}"`) + (hor ? `<line x1="${x}" y1="${z + .5}" x2="${x + 1}" y2="${z + .5}" stroke="${c}" stroke-width=".1"/>`
+                                                      : `<line x1="${x + .5}" y1="${z}" x2="${x + .5}" y2="${z + 1}" stroke="${c}" stroke-width=".1"/>`);
+    }
+    return `<g ${selAttr("opening", k)}>${g}</g>`;
+  }
+  if (o.kind === "door" && o.leaf === false) {                // an open entrance: a gap with its frame
+    for (let j = -1; j <= n; j++) {
+      const x = o.x + ax * j, z = o.z + az * j;
+      g += j < 0 || j === n ? rect(x + .2, z + .2, .6, .6, `fill="${c}"`) : rect(x, z, 1, 1, `fill="${PAPER}"`);
+    }
+    return `<g ${selAttr("opening", k)}>${g}${txt(o.x + .5 + ax * (n - 1) / 2 - ox * .9, o.z + .5 + az * (n - 1) / 2 - oz * .9, "entrance", .26, `fill="${c}"`)}</g>`;
+  }
   for (let j = 0; j < n; j++) {
     const x = o.x + ax * j, z = o.z + az * j;
     g += rect(x, z, 1, 1, `fill="${PAPER}"`);
@@ -1189,12 +1399,18 @@ function drawFloor(i) {
   const f = floorOf(i);
   let s = "";
   for (const b of BP.buildings) if (b.storeys <= i)
-    s += rect(b.box[0], b.box[1], b.box[2] - b.box[0] + 1, b.box[3] - b.box[1] + 1, `fill="none" stroke="${DIMINK}" stroke-width=".06" stroke-dasharray=".3 .2"`) +
+    s += outline(cellsOf(b, b.storeys - 1), `stroke="${DIMINK}" stroke-width=".06" stroke-dasharray=".3 .2"`) +
       txt((b.box[0] + b.box[2] + 1) / 2, (b.box[1] + b.box[3] + 1) / 2, `${b.id} · roof below`, .32, `fill="${DIMINK}"`);
+  // what a smaller storey leaves of the roof below: a terrace, railed round its edge
+  for (const b of BP.buildings) if (i > 0 && b.storeys > i) {
+    const lower = cellsOf(b, i - 1), here = cellsOf(b, i), open = new Set([...lower].filter(k => !here.has(k)));
+    if (open.size) s += `<path d="${cellsPath(open)}" fill="#1c4b8f" fill-opacity=".45"/>` +
+      outline(open, `stroke="${INK}" stroke-width=".06" stroke-dasharray=".12 .1"`) +
+      (() => { const c = [...open].map(k => k.split(",").map(Number)), xs = c.map(p => p[0]), zs = c.map(p => p[1]);
+               return txt((Math.min(...xs) + Math.max(...xs) + 1) / 2, (Math.min(...zs) + Math.max(...zs) + 1) / 2, "terrace", .28, `fill="${DIMINK}"`); })();
+  }
   const holes = new Set();
-  f.openings.forEach(o => { const b = bld(o.building); const side = b && wallSide(b, i, o.x, o.z);
-    const n = o.kind === "doorway" ? 1 : (o.width || 1), [ax, az] = side ? DIR[ALONG[side]] : [0, 0];
-    for (let j = 0; j < n; j++) holes.add((o.x + ax * j) + "," + (o.z + az * j)); });
+  f.openings.forEach(o => { const b = bld(o.building); if (b && b.storeys > i) for (const [x, z] of openingCells(o, b, i)) holes.add(x + "," + z); });
   for (const b of BP.buildings) {
     if (b.storeys <= i) continue;
     const box = boxOf(b, i);
@@ -1209,8 +1425,7 @@ function drawFloor(i) {
       s += k >= 0 ? `<g ${selAttr("room", k)}>${txt(mx, mz - .8, r.type, .5, `fill="${hl("room", k)}" font-weight="bold"`)}${txt(mx, mz + .85, `${w} × ${d}`, .3, `fill="${DIMINK}"`)}</g>`
                   : txt(mx, mz, "(no room type)", .32, `fill="${DIMINK}"`);
     }
-    for (const side of ["north", "east", "south", "west"])
-      for (const [x, z] of wallCells(box, side)) if (!holes.has(x + "," + z)) s += rect(x, z, 1, 1, `fill="${INK}" fill-opacity=".92"`);
+    for (const [x, z] of edgeOf(cellsOf(b, i))) if (!holes.has(x + "," + z)) s += rect(x, z, 1, 1, `fill="${INK}" fill-opacity=".92"`);
     s += dims(box, b.id);
     if (b.ladder) {
       const { x, z } = b.ladder;
@@ -1225,6 +1440,13 @@ function drawFloor(i) {
       rect(Math.min(p.x1, p.x2), Math.min(p.z1, p.z2), Math.abs(p.x2 - p.x1) + 1, Math.abs(p.z2 - p.z1) + 1, `fill="transparent"`) + `</g>`;
   });
   f.openings.forEach((o, k) => { const b = bld(o.building); if (b && b.storeys > i) s += openingSvg(o, b, i, k); });
+  f.voids.forEach((v, k) => {
+    const c = hl("void", k), r = v.r || 2;
+    s += `<g ${selAttr("void", k)}><circle cx="${v.x + .5}" cy="${v.z + .5}" r="${r}" fill="${PAPER}" fill-opacity=".6" stroke="${c}" stroke-width=".08" stroke-dasharray=".2 .1"/>` +
+      `<circle cx="${v.x + .5}" cy="${v.z + .5}" r="${r + .55}" fill="none" stroke="${c}" stroke-width=".04"/>` +
+      txt(v.x + .5, v.z + .5, "void", .3, `fill="${c}"`) + `</g>`;
+  });
+  f.balconies.forEach((o, k) => { const b = bld(o.building); if (b && b.storeys > i) s += balconySvg(o, b, i, k); });
   f.furniture.forEach((p, k) => { s += pieceSvg(p, k); });
   return s;
 }
@@ -1294,11 +1516,11 @@ function fillAdd() {
     ? [["Site", [["building", "building (7 × 5)"]]], ["Yard", Object.keys(cat ? cat.features : {}).map(k => ["yard:" + k, k])],
        ["Ground (click or drag to paint)", [...Object.entries(ROLES).map(([k, l]) => ["ground:" + k, l]), ["ground:erase", "erase ground"]]],
        ["Street furniture", [["obj:lamp", "lamp"], ["obj:planter", "planter"]]]]
-    : [["Walls", [["window", "window"], ["door", "door"], ["doorway", "doorway (open)"], ["part:z", "partition ↕ (north–south)"], ["part:x", "partition ↔ (east–west)"]]],
+    : [["Walls", [["window", "window"], ["door", "door"], ["entrance", "open entrance (no door, 3 wide)"], ["doorway", "doorway (open)"],
+         ["part:z", "partition ↕ (north–south)"], ["part:x", "partition ↔ (east–west)"],
+         ...(bpFloor > 0 ? [["balcony", "balcony (on an outside wall)"], ["void", "void / atrium (a hole in this floor)"]] : [])]],
        ["Room type (click inside a room)", Object.keys(cat ? cat.rooms : {}).map(k => ["room:" + k, k])],
-       ["Furniture", ["bed", "table", "chair", "counter", "cake_counter", "furnace", "oven", "smoker", "blast_furnace", "workbench",
-         "barrel", "barrels", "chest", "bookshelf", "lectern", "anvil", "grindstone", "smithing_table", "tub", "compost", "hay",
-         "hay_stack", "plant", "flowers", "sapling", "lamp", "rug"].map(k => ["piece:" + k, k])]];
+       ["Furniture", Object.keys(cat ? cat.furniture : {}).map(k => ["piece:" + k, k])]];
   $("bpAdd").innerHTML = `<option value="">+ Add…</option>` + groups.map(([g, items]) =>
     `<optgroup label="${esc(g)}">${items.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("")}</optgroup>`).join("");
   $("bpAdd").value = bpTool;
@@ -1308,7 +1530,7 @@ $("bpAdd").onchange = () => {
   $("bpHint").textContent = bpTool ? "click where it goes · Esc to stop" : "";
 };
 function buildingAt(i, x, z, wall) {
-  return BP.buildings.find(b => b.storeys > i && (wall ? wallSide(b, i, x, z) : inBox(insideOf(b, i), x, z)));
+  return BP.buildings.find(b => b.storeys > i && (wall ? wallSide(b, i, x, z) : innerOf(b, i).has(x + "," + z)));
 }
 function addAt(x, z) {
   const t = bpTool;
@@ -1332,6 +1554,27 @@ function addAt(x, z) {
     return drawBlueprint();
   }
   const i = bpFloor, f = floorOf(i);
+  if (t === "balcony") {
+    const b = buildingAt(i, x, z, true);
+    if (!b) return bpNote("A balcony goes on an outside wall of this floor: click one.", true);
+    snap(); f.balconies.push({ building: b.id, x, z, width: 5, depth: 3, open: false });
+    bpSel = { kind: "balcony", i: f.balconies.length - 1 };
+    return drawBlueprint();
+  }
+  if (t === "void") {
+    const b = buildingAt(i, x, z, false);
+    if (!b) return bpNote("A void goes inside a building: click the floor.", true);
+    snap(); f.voids.push({ building: b.id, x, z, r: 2 });
+    bpSel = { kind: "void", i: f.voids.length - 1 };
+    return drawBlueprint();
+  }
+  if (t === "entrance") {
+    const b = buildingAt(i, x, z, true);
+    if (!b) return bpNote("An entrance goes on a wall: click one.", true);
+    snap(); f.openings.push({ kind: "door", leaf: false, building: b.id, x, z, side: wallSide(b, i, x, z), width: 3, height: 4 });
+    bpSel = { kind: "opening", i: f.openings.length - 1 };
+    return drawBlueprint();
+  }
   if (["window", "door", "doorway"].includes(t)) {
     let b = buildingAt(i, x, z, true);
     if (!b && t === "doorway") {                           // in a partition
@@ -1374,7 +1617,7 @@ function moveBuilding(b, dx, dz) {
   for (const f of BP.floors) {
     for (const o of f.openings) if (o.building === b.id && !o.with) { o.x += dx; o.z += dz; }
     for (const p of f.partitions) if (p.building === b.id) { p.x1 += dx; p.x2 += dx; p.z1 += dz; p.z2 += dz; }
-    for (const r of [...f.rooms, ...f.furniture]) if (r.building === b.id) { r.x += dx; r.z += dz; }
+    for (const r of [...f.rooms, ...f.furniture, ...(f.balconies || []), ...(f.voids || [])]) if (r.building === b.id) { r.x += dx; r.z += dz; }
   }
 }
 function resizeBuilding(b, edge, d) {
@@ -1384,7 +1627,7 @@ function resizeBuilding(b, edge, d) {
   const [dx, dz] = edge === "east" || edge === "west" ? [d, 0] : [0, d];
   for (const f of BP.floors) {
     // what stands on the moving wall goes with it; partitions reaching it are stretched to it
-    for (const o of f.openings) if (o.building === b.id && wallSide(b, f.index, o.x, o.z) === edge) { o.x += dx; o.z += dz; }
+    for (const o of [...f.openings, ...(f.balconies || [])]) if (o.building === b.id && wallSide(b, f.index, o.x, o.z) === edge) { o.x += dx; o.z += dz; }
     for (const p of f.partitions) if (p.building === b.id) {
       const inner = old + (k < 2 ? 1 : -1);
       if (k === 0 || k === 2) { if (p.x1 === inner) p.x1 += d; if (p.x2 === inner) p.x2 += d; }
@@ -1404,6 +1647,12 @@ function applyMove(sel, dx, dz, cell) {
     else y.box = y.box.map((v, j) => v + (j % 2 ? dz : dx));
     return;
   }
+  if (sel.kind === "balcony") {                            // slides along the outside walls
+    const o = f.balconies[sel.i], b = bld(o.building);
+    if (b && wallSide(b, bpFloor, cell[0], cell[1])) { o.x = cell[0]; o.z = cell[1]; }
+    return;
+  }
+  if (sel.kind === "void") { const o = f.voids[sel.i]; o.x += dx; o.z += dz; return; }
   if (sel.kind === "opening") {                            // snaps to a wall (or a partition, for a doorway)
     const o = f.openings[sel.i], b = bld(o.building);
     const ok = b && (wallSide(b, bpFloor, cell[0], cell[1]) || (o.kind !== "window" &&
@@ -1466,7 +1715,7 @@ function selObj() {
   if (bpSel.kind === "yard") return BP.yard[bpSel.i];
   if (bpSel.kind === "object") return BP.objects[bpSel.i];
   const f = floorOf(bpFloor);
-  return ({ opening: f.openings, partition: f.partitions, room: f.rooms, furniture: f.furniture })[bpSel.kind][bpSel.i];
+  return ({ opening: f.openings, partition: f.partitions, room: f.rooms, furniture: f.furniture, balcony: f.balconies, void: f.voids })[bpSel.kind][bpSel.i];
 }
 function insField(label, html) { return `<label>${esc(label)}</label>${html}`; }
 function insSel(key, list, v) { return `<select data-k="${key}">${opts(list, v)}</select>`; }
@@ -1484,7 +1733,17 @@ function renderInspector() {
       (r.shape === "lean_to" ? insField("Slopes down to", insSel("roof.slope", ["north", "east", "south", "west"], r.slope || "south")) : "") +
       insField("Walls (ground, upper)", insSel("walls.0", Object.keys(cat ? cat.wall_kinds : {}), (o.walls || [])[0] || "") +
         insSel("walls.1", Object.keys(cat ? cat.wall_kinds : {}), (o.walls || [])[1] || (o.walls || [])[0] || "")) +
-      insField("Chimney", insSel("chimney", [["", "none"], "north", "east", "south", "west"], o.chimney ? o.chimney.side : ""));
+      insField("Chimney", insSel("chimney", [["", "none"], "north", "east", "south", "west"], o.chimney ? o.chimney.side : "")) +
+      insField("Shape (fitted into the box)", insSel("shape", cat ? cat.shapes : ["box"], o.shape || "box")) +
+      insField("Storey height (4 = 3 blocks of room)", `<input type="number" min="3" max="8" data-k="storey_height" value="${o.storey_height || 4}">`) +
+      (o.storeys > 1 ? insField("Upper storeys set back (W N E S)", ["west", "north", "east", "south"].map(s =>
+        `<input type="number" min="0" max="8" data-k="setback.${s}" value="${(o.setback || {})[s] || 0}" title="${s}">`).join("")) +
+        insField("Terraces", insSel("terraces", ["plain", "garden"], o.terraces || "plain")) : "") +
+      insField("Plinth rings", `<input type="number" min="0" max="3" data-k="plinth" value="${o.plinth || 0}">`) +
+      `<label class="check"><input type="checkbox" data-k="fins" ${o.fins ? "checked" : ""}> Fins at the ends</label>` +
+      (r.shape === "flat" ? insField("Flat roof", `<label class="check"><input type="checkbox" data-k="roof.parapet" ${r.parapet !== false ? "checked" : ""}> parapet</label>` +
+        `<label class="check"><input type="checkbox" data-k="roof.garden" ${r.garden ? "checked" : ""}> garden</label>` +
+        insSel("roof.spire", [["0", "no spire"], ["1", "small crown"], ["2", "crown and spire"]], String(r.spire || 0))) : "");
   }
   if (k === "yard") {
     if (o.type === "field") h += insField("Crop", insSel("crop", cat ? cat.crops : [o.crop], o.crop || "wheat"));
@@ -1492,13 +1751,21 @@ function renderInspector() {
   }
   if (k === "opening") {
     h += insField("Kind", insSel("kind", ["window", "door", "doorway"], o.kind));
-    if (o.kind !== "doorway") h += insField("Width", insSel("width", [["1", "1"], ["2", "2 (double)"]], String(o.width || 1)));
-    if (o.kind === "window") h += insField("Height", insSel("height", [["1", "1"], ["2", "2"]], String(o.height || 2)));
+    if (o.kind === "door") h += insField("Door", insSel("leaf", [["true", "with door leaves"], ["false", "open entrance"]], String(o.leaf !== false)));
+    const most = (o.kind === "door" && o.leaf === false) || o.kind === "window" ? 5 : 2;
+    if (o.kind !== "doorway") h += insField(`Width (1-${most})`, `<input type="number" min="1" max="${most}" data-k="width" value="${o.width || 1}">`);
+    if (o.kind === "window" || (o.kind === "door" && o.leaf === false))
+      h += insField(o.kind === "window" ? "Height (taller runs on up through the floors above)" : "Height", `<input type="number" min="1" max="20" data-k="height" value="${o.height || (o.kind === "window" ? 2 : 4)}">`);
+    if (o.kind === "window") h += insField("Glass (empty = the style's; a block or a mix)", `<input data-k="glass" spellcheck="false" value="${esc(o.glass || "")}">`);
   }
+  if (k === "balcony") h += insField("Width (along the wall)", `<input type="number" min="3" max="11" data-k="width" value="${o.width || 5}">`) +
+    insField("Depth", `<input type="number" min="2" max="7" data-k="depth" value="${o.depth || 3}">`) +
+    `<label class="check"><input type="checkbox" data-k="open" ${o.open ? "checked" : ""}> open front (a landing)</label>`;
+  if (k === "void") h += insField("Radius (1-6)", `<input type="number" min="1" max="6" step="0.1" data-k="r" value="${o.r || 2}">`);
   if (k === "object" && o.type === "planter") h += insField("Radius (2-5)", `<input type="number" min="2" max="5" step="0.1" data-k="r" value="${o.r || 2.6}">`);
   if (k === "room") h += insField("Room type", insSel("type", Object.keys(cat ? cat.rooms : {}), o.type));
   if (k === "furniture") {
-    h += insField("Piece", insSel("type", Object.keys(ABBR).concat(["bed", "table", "chair", "lamp", "rug"]).sort(), o.type)) +
+    h += insField("Piece", insSel("type", Object.keys(cat ? cat.furniture : ABBR).sort(), o.type)) +
       insField("Facing", insSel("facing", ["north", "east", "south", "west"], o.facing || "south"));
     if (o.type === "rug") h += insField("Size (w × d) and colour", `<input type="number" min="1" max="12" data-k="w" value="${o.w || 2}"><input type="number" min="1" max="12" data-k="d" value="${o.d || 2}">` +
       insSel("color", ["red", "brown", "green", "blue", "gray", "white", "yellow", "orange", "cyan", "purple"], o.color || "red"));
@@ -1510,14 +1777,21 @@ $("bpInspect").addEventListener("change", e => {
   const key = e.target.dataset.k, o = selObj();
   if (!key || !o) return;
   snap();
-  let v = e.target.value;
-  if (["storeys", "width", "height", "w", "d", "r"].includes(key)) v = +v;
+  let v = e.target.type === "checkbox" ? e.target.checked : e.target.value;
+  if (["storeys", "width", "height", "w", "d", "r", "storey_height", "plinth", "depth", "roof.spire"].includes(key) || key.startsWith("setback.")) v = +v;
+  if (key === "leaf") v = v === "true";
+  if (key === "glass" && !v) { delete o.glass; drawBlueprint(); return; }
   if (key === "storeys") {
     v = Math.max(1, Math.min(4, v));
-    for (const f of BP.floors) if (f.index >= v) for (const a of ["openings", "partitions", "rooms", "furniture"]) f[a] = f[a].filter(x => x.building !== o.id);
+    for (const f of BP.floors) if (f.index >= v) for (const a of FLOOR_LISTS) f[a] = (f[a] || []).filter(x => x.building !== o.id);
     if (v > 1 && !o.ladder) o.ladder = { x: o.box[0] + 1, z: o.box[1] + 1, facing: "south" };
     o.storeys = v;
   } else if (key.startsWith("roof.")) { o.roof = { ...(o.roof || {}), [key.slice(5)]: v }; }
+  else if (key.startsWith("setback.")) { o.setback = { ...(o.setback || {}), [key.slice(8)]: Math.max(0, v) }; }
+  else if (key === "shape") {
+    o.shape = v;
+    if (v !== "box") { o.jetty = []; o.roof = { ...(o.roof || {}), shape: "flat" }; delete o.roof.ridge; delete o.roof.slope; }
+  }
   else if (key.startsWith("walls.")) {
     const w = o.walls && o.walls.length ? [...o.walls] : [v, v], j = +key.slice(6);
     while (w.length < o.storeys) w.push(w[w.length - 1]);
@@ -1534,10 +1808,10 @@ function deleteSel() {
   snap();
   if (bpSel.kind === "building") {
     BP.buildings.splice(bpSel.i, 1);
-    for (const f of BP.floors) for (const a of ["openings", "partitions", "rooms", "furniture"]) f[a] = f[a].filter(x => x.building !== o.id && x.with !== o.id);
+    for (const f of BP.floors) for (const a of FLOOR_LISTS) f[a] = (f[a] || []).filter(x => x.building !== o.id && x.with !== o.id);
   } else if (bpSel.kind === "yard") BP.yard.splice(bpSel.i, 1);
   else if (bpSel.kind === "object") BP.objects.splice(bpSel.i, 1);
-  else { const f = floorOf(bpFloor); ({ opening: f.openings, partition: f.partitions, room: f.rooms, furniture: f.furniture })[bpSel.kind].splice(bpSel.i, 1); }
+  else { const f = floorOf(bpFloor); ({ opening: f.openings, partition: f.partitions, room: f.rooms, furniture: f.furniture, balcony: f.balconies, void: f.voids })[bpSel.kind].splice(bpSel.i, 1); }
   bpSel = null; drawBlueprint();
 }
 function rotateSel() {
@@ -1631,8 +1905,8 @@ function applyMode() {
   const on = bpModeOn();
   localStorage.setItem("cubemason.blueprintMode", on ? "1" : "0");
   $("modes").style.display = on ? "" : "none";
-  $("buildBtn").textContent = on ? "Lay out blueprint" : "Build";
-  $("bpMode2").checked = on;                              // the same switch, also beside the Build button
+  $("buildBtn").textContent = on && !noBlueprint() ? "Lay out blueprint" : "Build";
+  $("bpMode2").checked = on;                             // the same switch, also beside the Build button
   if (!on) showView("3d");
 }
 $("bpMode").checked = localStorage.getItem("cubemason.blueprintMode") === "1";

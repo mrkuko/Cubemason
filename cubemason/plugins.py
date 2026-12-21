@@ -54,6 +54,7 @@ class Kind:
     label: str = ""
     group: str = "Plugins"
     plugin: str = ""
+    blueprint: Callable[..., dict] | None = None     # lays the kind out as a blueprint (Studio's blueprint mode)
 
     def casts(self) -> dict[str, type]:
         return {k: (v[0] if isinstance(v, tuple) else v) for k, v in self.fields.items()}
@@ -66,7 +67,7 @@ class Kind:
             out.append({"name": k, "type": tp.__name__, "default": default,
                         "choices": list(choices) if choices else None, "help": help_ or ""})
         return {"kind": self.name, "label": self.label or self.name.replace("_", " "), "group": self.group,
-                "plugin": self.plugin, "fields": out}
+                "plugin": self.plugin, "fields": out, "blueprint": self.blueprint is not None}
 
 
 @dataclass
@@ -79,6 +80,7 @@ class Plugin:
     kinds: dict[str, Kind] = field(default_factory=dict)
     instructions: list[str] = field(default_factory=list)
     styles: list[str] = field(default_factory=list)
+    furniture: list[str] = field(default_factory=list)
     via: str = ""                      # where it was named: CUBEMASON_PLUGINS, an argument, settings, installed
 
 
@@ -115,10 +117,22 @@ class Context:
         return fn
 
     def kind(self, name: str, tool: Callable[..., str], fields: dict, label: str = "",
-             group: str = "") -> None:
+             group: str = "", blueprint: Callable[..., dict] | None = None) -> None:
         """Add a kind to the Studio Build panel, made by `tool` (called as tool(structure_name, **fields)).
-        fields: name -> type, or -> (type, default, choices, help)."""
-        self._p.kinds[name] = Kind(name, tool, dict(fields), label, group or self._p.name, self._p.name)
+        fields: name -> type, or -> (type, default, choices, help). blueprint: a function taking the same
+        fields that returns the kind's blueprint (see construct.py) without building it; with it the kind
+        works in Studio's blueprint mode: laid out, edited, then built by construct()."""
+        self._p.kinds[name] = Kind(name, tool, dict(fields), label, group or self._p.name, self._p.name, blueprint)
+
+    def furniture(self, type_: str, description: str, blocks: list[tuple[int, int, int, str]],
+                  hangs: bool = False) -> None:
+        """Add a furniture piece blueprints can place: blocks (forward, right, up, block) from its anchor cell,
+        up 0 standing on the floor, -1 in the floor (replacing it), 1+ above. Blocks may use {f} (its
+        facing), {b} (the opposite), {wood} and {light} (the building's style). hangs: it hangs from the
+        ceiling (up 2 = right under it, whatever the storey height)."""
+        from . import furniture
+        furniture.register(type_, description, blocks, hangs)
+        self._p.furniture.append(type_)
 
     def instructions(self, text: str) -> None:
         """Add to what the AI is told (Studio's system prompt and the MCP server's instructions)."""
@@ -142,6 +156,17 @@ def piece(name: str, s: Structure, info: dict | None = None) -> str:
     base.STRUCTURES[name] = s
     info.update(name=name, size=list(s.size), blocks=len(s.blocks), notes=notes)
     return json.dumps(info)
+
+
+def build_blueprint(name: str, bp: dict, minecraft_version: str = "26.3") -> str:
+    """Build a blueprint with construct() as the open structure `name` and return its summary as JSON: what a
+    plugin tool whose kind has a blueprint returns. The blueprint is kept with the structure, so Studio can
+    show it and the AI can change and rebuild it."""
+    from .construct import construct
+    from . import tools
+    s, info = construct(bp, name, minecraft_version)
+    tools.BLUEPRINTS[name] = bp
+    return piece(name, s, info)
 
 
 def _import_path(spec: str) -> tuple[object, Path | None]:
@@ -289,7 +314,7 @@ def plugin_instructions() -> str:
 def summary() -> list[dict]:
     """What each loaded plugin added, for list_plugins and Studio."""
     return [{"name": p.name, "source": p.source, "via": p.via, "tools": [f.__name__ for f in p.tools],
-             "kinds": list(p.kinds), "styles": p.styles} for p in PLUGINS.values()]
+             "kinds": list(p.kinds), "styles": p.styles, "furniture": p.furniture} for p in PLUGINS.values()]
 
 
 def _reset_for_tests() -> None:

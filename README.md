@@ -189,6 +189,26 @@ as it is; `list_presets("farm")` returns its plan for the AI to change (sizes, s
 **Room types** ([cubemason/rooms.py](cubemason/rooms.py)) are data: a list of items with where they go
 (`wall`, `corner`, `bed`, `table`, `long_table`, `counter`, `rug`). A new room type is a few lines.
 
+### Shaped buildings in blueprints
+
+A plan is laid out as a **blueprint** (the format is at the top of
+[cubemason/construct.py](cubemason/construct.py)), and Studio's blueprint mode edits it before it is built. A
+blueprint building can be more than a box:
+
+- **shape** `hex`, `octagon` or `round`, fitted into its box: moving and resizing the box moves and resizes
+  the shape. Its walls follow the faces of the outline: a slanted face steps like a staircase and still takes
+  pilasters and windows ([cubemason/footprint.py](cubemason/footprint.py));
+- **storey_height** (the default 4 is three blocks of room), **setback** (upper storeys pulled in from some
+  sides; the roof left open becomes a railed terrace, planted with `terraces: "garden"`), a **plinth** of
+  stepped rings, **fins** at the ends;
+- the `panel` wall kind (the infill between slim pilasters), open **entrances** (`"leaf": false`, up to 5 wide
+  and as tall as the storey), windows up to 5 wide, taller than a storey or with their own **glass**;
+- per upper floor, **balconies** (open at the front for a landing) and **voids** (an atrium through the floor,
+  railed round);
+- a flat roof with a **garden** or a crown with a **spire**.
+
+Styles have optional blocks for these: `railing`, `accent`, `glow` and `finial`.
+
 ### Streets and street furniture
 
 Finished pieces made to be joined end to end, e.g. as the street pieces of a jigsaw village: the ground is
@@ -261,30 +281,42 @@ Cubemason. A plugin can add:
 - **tools** for the AI, offered by the MCP server and in Studio next to Cubemason's own;
 - **kinds** for Studio's Build panel, with a form made from the fields the plugin declares;
 - **styles**, from a JSON file next to the plugin;
+- **furniture** pieces that blueprints can place;
 - **instructions**: what the AI is told about the project's buildings.
+
+A plugin's buildings should be **blueprints**: the plugin decides the layout (buildings, shapes, storeys,
+openings, balconies, furniture) and Cubemason's `construct()` builds it. Studio's blueprint mode then shows the
+layout floor by floor, lets you move and change things, and builds the result.
 
 ```python
 # my_project/cubemason_plugin/__init__.py
-from mcstructure_mcp.structure import DATA_VERSIONS, Structure
-from cubemason.core import Canvas
-from cubemason.plugins import piece
+from cubemason.plugins import build_blueprint
 
 
-def obelisk(name: str = "obelisk", height: int = 6, seed: int = 0) -> str:
-    """A stone obelisk as a new structure: a 3x3 base and a shaft `height` tall."""   # the AI reads this
-    s = Structure((3, height + 1, 3), DATA_VERSIONS["26.3"])
-    c = Canvas(s, seed)
-    c.fill(0, 0, 0, 2, 0, 2, "stone_bricks")
-    c.fill(1, 1, 1, 1, height, 1, "polished_andesite")
-    return piece(name, s, {"height": height})       # makes it the open structure `name`, returns JSON
+def tower_blueprint(height: int = 3, seed: int = 0) -> dict:
+    return {"style": "my_stone", "seed": seed,
+            "buildings": [{"id": "t", "box": [0, 0, 8, 8], "shape": "octagon", "storeys": height,
+                           "roof": {"shape": "flat", "spire": 1}}],
+            "floors": [{"index": 0, "openings": [{"kind": "door", "building": "t", "x": 4, "z": 8}],
+                        "furniture": [{"building": "t", "type": "brazier", "x": 4, "z": 4}]}]}
+
+
+def watchtower(name: str = "watchtower", height: int = 3, seed: int = 0) -> str:
+    """An octagonal watchtower as a new structure, `height` storeys."""   # the AI reads this
+    return build_blueprint(name, tower_blueprint(height, seed))           # built by construct(), returns JSON
 
 
 def register(cm):
     cm.styles("my_styles.json")                     # relative to the plugin's folder
-    cm.tool(obelisk)
-    cm.kind("obelisk", obelisk, {"height": (int, 6, None, "shaft height"), "seed": int}, group="My project")
-    cm.instructions("For an obelisk use `obelisk`.")
+    cm.furniture("brazier", "a lit brazier", [(0, 0, 0, "campfire[lit=true,facing=south]")])
+    cm.tool(watchtower)
+    cm.kind("watchtower", watchtower, {"height": (int, 3, [1, 2, 3, 4], "storeys"), "seed": int},
+            group="My project", blueprint=tower_blueprint)
+    cm.instructions("For a watchtower use `watchtower`.")
 ```
+
+For something that is not a building (a statue, a fountain), a tool can also place blocks itself and return
+`cubemason.plugins.piece(name, structure, info)`; such a kind has no blueprint.
 
 A plugin is named by the path of its package folder or `.py` file, or by a module name. Cubemason loads it
 from any of these:
@@ -317,6 +349,7 @@ A kind's fields are `name: type` or `name: (type, default, choices, help)`.
 | `cubemason/rooms.py` | Room types and how a room is furnished |
 | `cubemason/yard.py` | Fields, pens, wells, haystacks, woodpiles, gardens |
 | `cubemason/presets.py` | Ready plans: farm, bakery, smithy, town house, ... |
+| `cubemason/footprint.py` | Shaped footprints: hexagons, octagons, round; their faces, corners and where openings go |
 | `cubemason/geometry.py` | Hexagons, circles, lines, and each cell's distance from an area's edge |
 | `cubemason/streets.py` | Streets, junctions, dead ends, lamps and planters |
 | `cubemason/tools.py` | The parts exposed as tools |

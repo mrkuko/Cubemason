@@ -34,6 +34,8 @@ from .. import __version__, tools
 from .. import streets, yard
 from ..house import house_blueprint
 from ..construct import construct
+from .. import furniture
+from ..footprint import SHAPES
 from ..plan import FEATURE_FIELDS, MASS_FIELDS, plan_to_blueprint
 from .. import plugins
 from ..plugins import plugin_kinds, summary as plugin_summary
@@ -220,6 +222,15 @@ def layout(body: dict) -> dict:
     """Blueprint mode: what the Build panel would build, laid out as a blueprint and not built (nothing is
     opened or changed): a plan, a house, or a street piece."""
     kind = body.get("kind", "building")
+    extra = plugin_kinds()
+    if kind in extra:
+        k = extra[kind]
+        if not k.blueprint:
+            raise ValueError(f"'{kind}' comes from the {k.plugin} plugin, which gives it no blueprint: build it "
+                             "straight away (Blueprint mode off).")
+        args = {f: cast(body[f]) for f, cast in k.casts().items() if f in body}
+        allowed = inspect.signature(k.blueprint).parameters
+        return {"ok": True, "blueprint": k.blueprint(**{f: v for f, v in args.items() if f in allowed})}
     if kind not in KINDS:
         raise ValueError(f"Unknown kind {kind!r}. Kinds: {', '.join(KINDS)}")
     args = {k: cast(body[k]) for k, cast in KINDS[kind][1].items() if k in body}
@@ -270,7 +281,9 @@ def catalog() -> dict:
         "presets": PRESETS,
         "styles": [{"name": n, "description": st.description, "walls": [st.ground_walls, st.upper_walls],
                     "roof": st.roof_shape} for n, st in STYLES.items()],
-        "wall_kinds": WALL_KINDS, "roofs": list(ROOF_SHAPES),
+        "wall_kinds": WALL_KINDS, "roofs": list(ROOF_SHAPES), "shapes": list(SHAPES),
+        "furniture": {n: {"description": d, "cells": furniture.floor_cells(n),
+                          "hangs": n in furniture.CEILING} for n, (d, _) in furniture.PIECES.items()},
         "rooms": {n: r["description"] for n, r in ROOMS.items()},
         "features": {n: {"width": f[0], "depth": f[1], "description": f[2]} for n, f in yard.FEATURES.items()},
         "crops": list(yard.CROPS),

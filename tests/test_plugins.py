@@ -203,3 +203,60 @@ def test_the_mcp_server_takes_the_plugin_argument(kit):
     out = subprocess.run([sys.executable, "-m", "cubemason.server", "--help"], capture_output=True, text=True,
                          timeout=60)
     assert out.returncode == 0 and "--plugin" in out.stdout
+
+
+def test_blueprint_mode_says_a_plugin_kind_has_no_blueprint(kit):
+    from cubemason.studio import app
+    plugins.load_plugins([str(kit)])
+    with pytest.raises(ValueError, match="no blueprint"):
+        app.layout({"kind": "obelisk", "name": "ob"})
+
+
+BLUEPRINT_PLUGIN = '''
+from cubemason.plugins import build_blueprint
+
+
+def ring_bp(size: int = 9, seed: int = 0) -> dict:
+    return {"style": "spruce", "seed": seed,
+            "buildings": [{"id": "r", "box": [0, 0, size - 1, size - 1], "shape": "octagon", "storeys": 1,
+                           "walls": ["stone"], "roof": {"shape": "flat"}}],
+            "floors": [{"index": 0, "furniture": [{"building": "r", "type": "t_stool", "x": size // 2, "z": size // 2}]}]}
+
+
+def ring_house(name: str = "ring", size: int = 9, seed: int = 0) -> str:
+    """An octagonal house, built from its blueprint."""
+    return build_blueprint(name, ring_bp(size, seed))
+
+
+def register(cm):
+    cm.furniture("t_stool", "a stool", [(0, 0, 0, "oak_slab[type=bottom,waterlogged=false]")])
+    cm.tool(ring_house)
+    cm.kind("ring_house", ring_house, {"size": (int, 9, None, ""), "seed": int}, blueprint=ring_bp)
+'''
+
+
+def test_a_plugin_kind_with_a_blueprint_goes_through_blueprint_mode(tmp_path):
+    from cubemason import furniture
+    from cubemason.studio import app
+    f = tmp_path / "ringkit.py"
+    f.write_text(BLUEPRINT_PLUGIN, encoding="utf-8")
+    plugins._reset_for_tests()
+    try:
+        plugins.load_plugins([str(f)])
+        kind = plugins.plugin_kinds()["ring_house"].describe()
+        assert kind["blueprint"] is True
+        bp = app.layout({"kind": "ring_house", "size": "11"})["blueprint"]
+        assert bp["buildings"][0]["shape"] == "octagon" and bp["buildings"][0]["box"] == [0, 0, 10, 10]
+        bp["buildings"][0]["storeys"] = 2                                   # edited in the editor
+        r = app.construct_blueprint({"blueprint": bp, "name": "ring_edited"})
+        assert r["info"]["masses"][0]["storeys"] == 2
+        info = json.loads(plugins.plugin_tools()[0]("ring_direct"))
+        assert info["masses"][0]["shape"] == "octagon"
+        from cubemason import tools
+        assert tools.BLUEPRINTS["ring_direct"]["buildings"][0]["shape"] == "octagon"
+        cat = app.catalog()
+        assert "t_stool" in cat["furniture"] and "hex" in cat["shapes"]
+        assert plugins.summary()[0]["furniture"] == ["t_stool"]
+    finally:
+        furniture.PIECES.pop("t_stool", None)
+        plugins._reset_for_tests()

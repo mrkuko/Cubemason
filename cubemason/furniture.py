@@ -50,6 +50,23 @@ CEILING = {"lamp"}
 RUG_COLORS = ("red", "brown", "green", "blue", "gray", "white", "yellow", "orange", "cyan", "purple")
 
 
+def register(type_: str, description: str, blocks: list[tuple[int, int, int, str]], hangs: bool = False) -> None:
+    """Add a piece (a plugin's): blocks as in PIECES, (forward, right, up, block) from the anchor; up -1 is in
+    the floor (replacing it). hangs: it hangs from the ceiling (up 2 = right under it)."""
+    if not type_ or not type_.replace("_", "").isalnum():
+        raise ValueError(f"a piece needs a plain name (letters, digits, _), not {type_!r}")
+    PIECES[type_] = (description, [tuple(b) for b in blocks])
+    if hangs:
+        CEILING.add(type_)
+
+
+def floor_cells(type_: str) -> list[tuple[int, int]]:
+    """The (forward, right) offsets of the cells a piece takes on the floor (for drawing it)."""
+    if type_ in CEILING or type_ == "rug":
+        return [(0, 0)]
+    return sorted({(f, r) for f, r, up, _ in PIECES[type_][1] if up <= 0}) or [(0, 0)]
+
+
 def _check(piece: dict) -> None:
     if piece.get("type") not in PIECES:
         raise ValueError(f"Unknown furniture {piece.get('type')!r}. Pieces: {', '.join(PIECES)}")
@@ -63,7 +80,7 @@ def cells(piece: dict) -> list[tuple[int, int]]:
     x, z = int(piece["x"]), int(piece["z"])
     if piece["type"] == "rug":
         return [(x + i, z + j) for i in range(int(piece.get("w", 1))) for j in range(int(piece.get("d", 1)))]
-    return [(px, pz) for px, py, pz, _ in blocks(piece, "oak", "lantern") if py == 0]
+    return [(px, pz) for px, py, pz, _ in blocks(piece, "oak", "lantern") if py <= 0]
 
 
 def blocks(piece: dict, wood: str, light: str) -> list[tuple[int, int, int, str]]:

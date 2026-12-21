@@ -169,18 +169,35 @@ def arrange(box: tuple[int, int, int, int], room: str, rng: random.Random,
     return pieces
 
 
-def place(c: Canvas, pieces: list[dict], floor_y: int, style: Style, inside: tuple | None = None) -> list[str]:
-    """Place pieces' blocks on the floor at floor_y, only into free space (and inside the box `inside`, a
-    building's free floor, if given). Returns the types placed."""
+def place(c: Canvas, pieces: list[dict], floor_y: int, style: Style, inside=None,
+          ceiling_y: int | None = None) -> list[str]:
+    """Place pieces' blocks on the floor at floor_y, only into free space, and only within `inside` (a
+    building's free floor: a box (x1, z1, x2, z2) or a set of cells) if given. A block below the floor
+    (up < 0, e.g. a sunken bed) replaces the floor. Pieces that hang from the ceiling hang just under
+    ceiling_y (default: a storey of 4). Returns the types placed."""
     wood, light = style.door.removesuffix("_door"), style.light
+    ceiling = floor_y + 4 if ceiling_y is None else ceiling_y
+
+    def within(x, z):
+        if inside is None:
+            return True
+        if isinstance(inside, (set, frozenset)):
+            return (x, z) in inside
+        return inside[0] <= x <= inside[2] and inside[1] <= z <= inside[3]
+
     done = []
     for p in pieces:
         ok = False
+        hangs = p.get("type") in furniture.CEILING
         for x, up, z, block in furniture.blocks(p, wood, light):
-            if inside and not (inside[0] <= x <= inside[2] and inside[1] <= z <= inside[3]):
+            if not within(x, z):
                 continue
-            if c.get(x, floor_y + 1 + up, z) in (None, "minecraft:air"):
-                c.put(x, floor_y + 1 + up, z, block)
+            y = ceiling - 1 - (2 - up) if hangs else floor_y + 1 + up
+            if up < 0 and not hangs:
+                c.put(x, y, z, block)
+                ok = True
+            elif c.get(x, y, z) in (None, "minecraft:air"):
+                c.put(x, y, z, block)
                 ok = True
         if ok:
             done.append(p["type"])

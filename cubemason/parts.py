@@ -10,7 +10,7 @@ Conventions used by every part:
 from __future__ import annotations
 
 from .core import ALONG_RIGHT, DIRS, OPPOSITE, Canvas, axis_of, bay_posts, wall_cells
-from .styles import Style
+from .styles import WALL_KINDS, Style
 
 SIDES = ("north", "east", "south", "west")
 
@@ -63,6 +63,8 @@ def _wall_block(kind: str, style: Style, side: str, i: int, n: int, posts: list[
     corner = i in (0, n - 1)
     if kind == "timber":
         return _log(style, "y") if i in posts else style.infill
+    if kind == "panel":
+        return (style.corner or style.stone) if i in posts else style.infill
     if kind == "log":                    # logs along the wall; at the corners they cross, a course at a time
         if corner:
             return _log(style, "x" if row % 2 else "z")
@@ -86,15 +88,17 @@ def storey(c: Canvas, x1: int, z1: int, x2: int, z2: int, floor_y: int, height: 
     post positions per side (the corners, for all kinds but timber)."""
     if x2 - x1 < 2 or z2 - z1 < 2:
         raise ValueError("A storey needs at least 3 x 3 blocks.")
-    if kind not in ("timber", "stone", "log", "plaster", "brick"):
-        raise ValueError(f"Unknown wall kind {kind!r}: timber, stone, log, plaster or brick")
+    if kind not in WALL_KINDS:
+        raise ValueError(f"Unknown wall kind {kind!r}: {', '.join(WALL_KINDS)}")
+    if kind == "panel":
+        spacing = 3
     if own_floor:
         floor_ring(c, x1, z1, x2, z2, floor_y, style)
     top = floor_y + height
     posts: dict[str, list[tuple[int, int]]] = {}
     for side in SIDES:
         cells = wall_cells(x1, z1, x2, z2, side)
-        idx = bay_posts(len(cells), spacing) if kind == "timber" else [0, len(cells) - 1]
+        idx = bay_posts(len(cells), spacing) if kind in ("timber", "panel") else [0, len(cells) - 1]
         posts[side] = [cells[i] for i in idx]
         for i, (x, z) in enumerate(cells):
             for y in range(floor_y + 1, top):
@@ -123,17 +127,23 @@ def corbels(c: Canvas, cells: list[tuple[int, int]], outward: str, y: int, style
 
 # ------------------------------------------------------------------ openings
 def window(c: Canvas, x: int, y: int, z: int, outward: str, style: Style, width: int = 1, height: int = 2,
-           shutters: bool = True, sill: bool = True) -> None:
+           shutters: bool = True, sill: bool = True, glass: str | None = None) -> None:
     """A window in the wall at (x, y, z) = its lower-left glass block as seen from outside, `width` to the
     right and `height` up. Glass panes joined to the wall, open shutters lying flat against the wall on both
-    sides, a sill (a trapdoor ledge) under it."""
+    sides, a sill (a trapdoor ledge) under it. glass: other glass than the style's (a block or a mix, e.g.
+    stained glass for a feature window). A style without a shutter has neither shutters nor sill."""
     ax, az = DIRS[ALONG_RIGHT[outward]]
     ox, oz = DIRS[outward]
     a, b = ("west", "east") if _wall_axis(outward) == "x" else ("north", "south")
     cells = [(x + ax * i, z + az * i) for i in range(width)]
+    pane = glass or style.window
+    joined = pane if "[" in pane or not pane.split(",")[0].split("*")[0].endswith(("_pane", "_bars")) \
+        else f"{pane}[{a}=true,{b}=true]"
     for yy in range(y, y + height):
         for wx, wz in cells:
-            c.put(wx, yy, wz, f"{style.window}[{a}=true,{b}=true]")
+            c.put(wx, yy, wz, joined)
+    if not style.shutter:
+        shutters = sill = False
     if shutters:
         for sx, sz in ((x - ax, z - az), (x + ax * width, z + az * width)):
             for yy in range(y, y + height):
@@ -350,3 +360,247 @@ def furnish(c: Canvas, x1: int, z1: int, x2: int, z2: int, floor_y: int, style: 
     room: any of rooms.ROOMS (living, bedroom, kitchen, bakery, shop, ...). A lantern hangs in the middle."""
     from .rooms import furnish as furnish_room
     return furnish_room(c, x1, z1, x2, z2, floor_y, style, room, keep_clear)
+
+
+# ------------------------------------------------------------------ any footprint (footprint.py)
+# The parts below work on a set of floor cells instead of a box, so a building can be a hexagon, an
+# octagon or round, and on what such buildings often have: balconies, atria, terraces, spires.
+def _wood(style: Style) -> str:
+    return style.door.removesuffix("_door")
+
+
+def railing_block(style: Style) -> str:
+    """The style's railing (connected afterwards by connect())."""
+    return style.railing or f"{_wood(style)}_fence"
+
+
+_NO_JOIN = ("lantern", "torch", "potted", "flower", "carpet", "end_rod", "lightning_rod", "chain", "azalea",
+            "button", "pressure_plate", "rail", "_slab", "_bed", "banner", "sapling", "short_grass", "fern")
+
+
+def connect(c: Canvas, positions) -> None:
+    """Join fences, bars, panes and walls at `positions` to their neighbours: whatever solid stands next to
+    them, or another of them."""
+    for x, y, z in positions:
+        here = c.get(x, y, z)
+        if not here:
+            continue
+        bid = here.split("[", 1)[0].removeprefix("minecraft:")
+        if not bid.endswith(("_fence", "_bars", "_pane")) and bid not in ("iron_bars", "glass_pane"):
+            continue
+        sides = {}
+        for side, (dx, dz) in DIRS.items():
+            n = c.get(x + dx, y, z + dz)
+            nid = n.split("[", 1)[0].removeprefix("minecraft:") if n else ""
+            sides[side] = "true" if nid and nid != "air" and not any(k in nid for k in _NO_JOIN) else "false"
+        c.s.set(x, y, z, f"{bid}[east={sides['east']},north={sides['north']},south={sides['south']},"
+                         f"waterlogged=false,west={sides['west']}]")
+
+
+def cell_ring(c: Canvas, cells: set, y: int, style: Style) -> None:
+    """A floor layer over `cells`: the style's band (or beams lying along the walls) round the edge, its floor
+    inside."""
+    from .footprint import outside_sides
+    for x, z in cells:
+        out = outside_sides(cells, x, z)
+        if not out:
+            c.put(x, y, z, style.floor)
+        elif style.beam:
+            c.put(x, y, z, style.beam)
+        else:
+            c.put(x, y, z, _log(style, "y" if len(out) > 1 else _wall_axis(out[0])))
+
+
+def cell_foundation(c: Canvas, cells: set, y: int, style: Style, plinth: int = 0) -> None:
+    """The plinth under the walls and the floor inside; plinth: that many stepped rings round the outside."""
+    from .footprint import edge
+    rim = edge(cells)
+    for x, z in cells:
+        c.put(x, y, z, style.foundation if (x, z) in rim else style.floor)
+    grown = set(cells)
+    for _ in range(plinth):
+        ring = {(x + dx, z + dz) for x, z in grown for dx in (-1, 0, 1) for dz in (-1, 0, 1)} - grown
+        for x, z in ring:
+            c.put(x, y, z, style.foundation)
+        grown |= ring
+
+
+def cell_storey(c: Canvas, cells: set, floor_y: int, height: int, style: Style, kind: str = "timber",
+                own_floor: bool = True, posts: set | None = None) -> dict:
+    """One storey on any footprint: walls on the edge cells, the top ring, the room cleared. posts: where the
+    posts or pilasters of timber and panel walls go, and the corners of the others (footprint.Walls.posts);
+    default: the cells with two sides out. Returns the posts."""
+    from .footprint import edge, outside_sides
+    if kind not in WALL_KINDS:
+        raise ValueError(f"Unknown wall kind {kind!r}: {', '.join(WALL_KINDS)}")
+    if own_floor:
+        cell_ring(c, cells, floor_y, style)
+    top = floor_y + height
+    rim = edge(cells)
+    if posts is None:
+        posts = {p for p in rim if len(outside_sides(cells, *p)) > 1}
+    for x, z in rim:
+        out = outside_sides(cells, x, z)
+        corner = (x, z) in posts
+        for y in range(floor_y + 1, top):
+            row = y - floor_y
+            if kind == "timber":
+                b = _log(style, "y") if (x, z) in posts else style.infill
+            elif kind == "panel":
+                b = (style.corner or style.stone) if (x, z) in posts else style.infill
+            elif kind == "log":
+                b = _log(style, ("x" if row % 2 else "z") if corner else _wall_axis(out[0]))
+            elif kind in ("stone", "brick"):
+                b = (style.corner or "stone_bricks") if corner and (kind == "brick" or style.corner) else style.stone
+            else:                                            # plaster
+                b = (style.corner or _log(style, "y")) if corner else style.infill
+            c.put(x, y, z, b)
+    cell_ring(c, cells, top, style)
+    for x, z in cells - rim:
+        for y in range(floor_y + 1, top):
+            c.put(x, y, z, "air")
+    return {"posts": posts, "top": top}
+
+
+def cell_flat(c: Canvas, cells: set, y: int, style: Style, parapet: bool = True, garden: bool = False,
+              spire: int = 0) -> dict:
+    """A flat roof on the top ring at y: a parapet round the edge (the gable material), optionally a planted
+    bed in the middle (garden) or a stepped crown with a spire (spire 1 small, 2 tall). Returns the top."""
+    from .footprint import edge
+    from .geometry import circle_cells
+    top = y
+    if parapet:
+        for x, z in edge(cells):
+            c.put(x, y + 1, z, style.gable)
+        top = y + 1
+    mx = sum(x for x, _ in cells) / len(cells)
+    mz = sum(z for _, z in cells) / len(cells)
+    accent = style.accent or style.corner or style.stone
+    glow = style.glow or "sea_lantern"
+    if garden and not spire:
+        bed = circle_cells(mx, mz, 1.6) & cells
+        for x, z in bed:
+            c.put(x, y + 1, z, "moss_block")
+            c.put(x, y + 2, z, c.pick("flowering_azalea*1,azalea*1,cornflower*2,blue_orchid*2,short_grass*3"))
+        top = max(top, y + 2)
+    if spire:
+        tiers = [(1.6, accent), (0.6, glow)] if spire == 1 else \
+            [(2.3, accent), (2.3, "RING"), (1.3, accent), (1.3, accent), (0.6, accent), (0.6, accent)]
+        k = y + 1
+        for r, block in tiers:
+            for x, z in circle_cells(mx, mz, r):
+                if block == "RING":
+                    outer = (x - mx) ** 2 + (z - mz) ** 2 > (r - 1.1) ** 2
+                    c.put(x, k, z, accent if outer and (x + z) % 2 else glow)
+                else:
+                    c.put(x, k, z, block)
+            k += 1
+        if style.finial:
+            cx, cz = round(mx), round(mz)
+            c.put(cx, k, cz, style.finial)
+            k += 1
+        top = max(top, k - 1)
+    return {"top_y": top}
+
+
+def terrace(c: Canvas, lower: set, upper: set, y: int, style: Style, garden: bool = False) -> list:
+    """The part of a roof at y that a smaller storey above leaves open: a railing round its edge, planted
+    beds on it with garden. Returns the railing positions (to connect())."""
+    from .footprint import edge
+    rim = edge(lower) - upper
+    rails = []
+    for x, z in rim:
+        c.put(x, y + 1, z, railing_block(style))
+        rails.append((x, y + 1, z))
+    if garden:
+        for x, z in lower - upper - rim:
+            if any((x + dx, z + dz) in upper for dx in (-1, 0, 1) for dz in (-1, 0, 1)):
+                continue                                     # keep a walkway along the wall
+            c.put(x, y, z, "moss_block")
+            c.put(x, y + 1, z, c.pick("flowering_azalea*2,azalea*2,cornflower*2,blue_orchid*2,short_grass*4,air*4"))
+    return rails
+
+
+def entrance(c: Canvas, x: int, y: int, z: int, outward: str, style: Style, width: int = 3, height: int = 4,
+             path: int = 3) -> None:
+    """An open entrance (no door leaves) in the wall at (x, y, z), its left cell as seen from outside,
+    `width` to the right and `height` up: a frame (the band, else the accent) round it and a path outwards
+    at y-1."""
+    ax, az = DIRS[ALONG_RIGHT[outward]]
+    ox, oz = DIRS[outward]
+    trim = style.beam or style.accent or style.corner or _log(style, "y")
+    for k in range(-1, width + 1):
+        px, pz = x + ax * k, z + az * k
+        if k in (-1, width):
+            for yy in range(y, y + height + 1):
+                c.put(px, yy, pz, trim)
+        else:
+            for yy in range(y, y + height):
+                c.put(px, yy, pz, "air")
+            c.put(px, y + height, pz, trim)
+            for d in range(1, path + 1):
+                c.put(px + ox * d, y - 1, pz + oz * d, style.path)
+
+
+def balcony(c: Canvas, x: int, z: int, outward: str, floor_y: int, style: Style, width: int = 5, depth: int = 3,
+            open_front: bool = False) -> list:
+    """A balcony on the outside of the wall at (x, z), its deck level with the floor at floor_y: `width`
+    along the wall (centred on x, z), `depth` out; a railing round it (not across the front if open_front:
+    a landing), brackets under it. Returns the railing positions (to connect())."""
+    ax, az = DIRS[ALONG_RIGHT[outward]]
+    ox, oz = DIRS[outward]
+    lo = -(width // 2)
+    span = range(lo, lo + width)
+    rail = railing_block(style)
+    edge_block = style.beam or style.accent or style.floor
+    rails = []
+    for k in span:
+        for d in range(1, depth + 1):
+            px, pz = x + ax * k + ox * d, z + az * k + oz * d
+            rim = k in (span[0], span[-1]) or d == depth
+            c.put(px, floor_y, pz, edge_block if rim else style.floor)
+            if k in (span[0], span[-1]) or (d == depth and not open_front):
+                c.put(px, floor_y + 1, pz, rail)
+                rails.append((px, floor_y + 1, pz))
+    if style.glow and depth >= 3 and width >= 5:
+        for k in (span[1], span[-2]):
+            c.put(x + ax * k + ox * (depth // 2 + 1), floor_y, z + az * k + oz * (depth // 2 + 1), style.glow)
+    for k in (span[0], span[-1]):                            # brackets: upside-down stairs against the wall
+        c.put(x + ax * k + ox, floor_y - 1, z + az * k + oz, _stairs(style.roof_trim, OPPOSITE[outward], "top"))
+    return rails
+
+
+def void(c: Canvas, inner: set, x: int, z: int, r: float, floor_y: int, style: Style) -> list:
+    """A round opening of radius r in the floor at floor_y round (x, z) (an atrium, a light well), only within
+    `inner` (the room's free floor), with a railing round it. Returns the railing positions."""
+    from .geometry import circle_cells
+    hole = circle_cells(x, z, r) & inner
+    for hx, hz in hole:
+        c.put(hx, floor_y, hz, "air")
+    rails = []
+    rail = railing_block(style)
+    for px, pz in inner - hole:
+        if any((px + dx, pz + dz) in hole for dx in (-1, 0, 1) for dz in (-1, 0, 1)):
+            c.put(px, floor_y + 1, pz, rail)
+            rails.append((px, floor_y + 1, pz))
+    return rails
+
+
+def fins(c: Canvas, cells: set, top: int, bands: list[int], style: Style) -> None:
+    """Fins: a slim column one block outside each end of the footprint's long axis, from the ground to above
+    the roof, banded at each floor (bands), with the style's finial on top."""
+    xs = [x for x, _ in cells]
+    zs = [z for _, z in cells]
+    if max(xs) - min(xs) >= max(zs) - min(zs):
+        mid = round((min(zs) + max(zs)) / 2)
+        ends = [(min(x for x, z in cells if z == mid) - 1, mid), (max(x for x, z in cells if z == mid) + 1, mid)]
+    else:
+        mid = round((min(xs) + max(xs)) / 2)
+        ends = [(mid, min(z for x, z in cells if x == mid) - 1), (mid, max(z for x, z in cells if x == mid) + 1)]
+    post = style.corner or style.stone
+    for fx, fz in ends:
+        for y in range(1, top + 2):
+            c.put(fx, y, fz, (style.beam or post) if y in bands else post)
+        c.put(fx, 0, fz, style.foundation)
+        if style.finial:
+            c.put(fx, top + 2, fz, style.finial)
