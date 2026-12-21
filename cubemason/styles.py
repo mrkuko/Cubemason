@@ -43,6 +43,10 @@ class Style:
     accent: str | None = None       # crowns and spires; trim where there is no band (None: corner/stone)
     glow: str | None = None         # light set into crowns and balcony decks (None: the style's lantern)
     finial: str | None = None       # the tip of a spire or a fin (None: none)
+    # depth and ornament (ornament.py)
+    trim: str | None = None         # mouldings: sills, hoods, ledges, cornices (a stair family or block; None: roof_trim)
+    pier: str | None = None         # pilasters and corner piers (None: corner, else the trim's full block)
+    detail: str = "simple"          # how much stands out of the walls: plain, simple or rich
 
 
 #: Wall kinds a style (or a plan) can use, with how they look.
@@ -54,7 +58,7 @@ WALL_KINDS = {
     "brick": "the style's stone with quoins: corner blocks alternating with the wall",
     "panel": "the style's infill between slim pilasters (its corner block) every three blocks",
 }
-ROOF_SHAPES = ("gable", "hipped", "flat", "lean_to")
+ROOF_SHAPES = ("gable", "hipped", "flat", "lean_to", "mansard", "gambrel", "dome", "tent")
 
 
 _SPRUCE = Style(
@@ -95,7 +99,7 @@ STYLES: dict[str, Style] = {
     "stone": replace(
         _SPRUCE, name="stone",
         description="a stone cottage: stone walls on every storey with spruce corner posts, spruce roof",
-        infill="cobblestone*5,stone_bricks*3,andesite*1,mossy_cobblestone*1", upper_walls="stone"),
+        infill="cobblestone*5,stone_bricks*3,andesite*1,mossy_cobblestone*1", upper_walls="stone", trim="stone_brick"),
     "log_cabin": replace(
         _SPRUCE, name="log_cabin",
         description="a log cabin: spruce logs crossed at the corners on a cobblestone plinth, spruce roof",
@@ -110,7 +114,8 @@ STYLES: dict[str, Style] = {
         upper_walls="brick", roof_shape="hipped", log="dark_oak_log", floor="dark_oak_planks",
         roof="deepslate_tile", roof_trim="polished_deepslate", ridge="polished_deepslate_slab",
         gable="bricks", shutter="dark_oak_trapdoor", door="dark_oak_door",
-        chimney="bricks*5,stone_bricks*1", path="stone_bricks*4,cobblestone*2,andesite*2"),
+        chimney="bricks*5,stone_bricks*1", path="stone_bricks*4,cobblestone*2,andesite*2",
+        trim="stone_brick", pier="stone_bricks"),
     "desert": replace(
         _SPRUCE, name="desert",
         description="a desert house: smooth sandstone walls and flat roofs with a parapet, jungle wood",
@@ -119,7 +124,8 @@ STYLES: dict[str, Style] = {
         roof_shape="flat", foundation="sandstone*5,smooth_sandstone*3,cut_sandstone*2",
         log="stripped_jungle_log", floor="smooth_sandstone", roof="sandstone", roof_trim="smooth_sandstone",
         ridge="smooth_sandstone_slab", gable="smooth_sandstone", shutter="jungle_trapdoor",
-        door="jungle_door", chimney="sandstone*3,cut_sandstone*1", path="sand*3,sandstone*2,smooth_sandstone*1"),
+        door="jungle_door", chimney="sandstone*3,cut_sandstone*1", path="sand*3,sandstone*2,smooth_sandstone*1",
+        trim="smooth_sandstone", pier="cut_sandstone"),
     "mediterranean": replace(
         _SPRUCE, name="mediterranean",
         description="a Mediterranean villa: white plaster walls, stripped oak beams, red tile hipped roof, "
@@ -129,7 +135,7 @@ STYLES: dict[str, Style] = {
         foundation="stone_bricks*5,smooth_stone*3,andesite*2", log="stripped_oak_log", floor="oak_planks",
         roof="brick", roof_trim="mud_brick", ridge="mud_brick_slab", gable="calcite",
         shutter="warped_trapdoor", door="oak_door", chimney="calcite*3,bricks*1",
-        path="smooth_stone*3,gravel*2,stone_bricks*1"),
+        path="smooth_stone*3,gravel*2,stone_bricks*1", trim="smooth_quartz"),
     "barn": replace(
         _SPRUCE, name="barn",
         description="a farm barn: plank walls between spruce posts on a stone plinth, dark oak roof",

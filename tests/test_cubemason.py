@@ -25,12 +25,13 @@ def test_house_builds(style, w, d, n):
 
 
 @pytest.mark.parametrize("style", list(STYLES))
-def test_stairs_are_straight(style):
-    # A stair without a shape can be resolved to a corner by the game or a renderer.
+def test_stairs_have_their_shape(style):
+    # A stair without a shape can be resolved to a corner by the game or a renderer: every one says which it is
+    # (straight, or an outer corner where a moulding turns round the corner of a building).
     s, _ = build_house("t", 9, 7, 2, style)
     stairs = [b for b in s.blocks.values() if "_stairs[" in b]
     assert stairs
-    assert all("shape=straight" in b for b in stairs)
+    assert all("shape=straight" in b or "shape=outer_" in b for b in stairs)
 
 
 @pytest.mark.parametrize("w,d,n", [(9, 7, 2), (7, 7, 1), (7, 11, 2)])

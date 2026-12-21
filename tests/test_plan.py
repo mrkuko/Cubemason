@@ -173,7 +173,7 @@ def test_features():
     ([{"width": 9, "depth": 7, "colour": "red"}], [], "unknown fields"),
     ([{"width": 9, "depth": 7}, {"attach_to": "nope", "side": "east"}], [], "not an earlier mass"),
     ([{"width": 9, "depth": 7}, {"width": 5, "depth": 5}], [], "attach_to"),
-    ([{"width": 9, "depth": 7, "roof": "dome"}], [], "roof must be"),
+    ([{"width": 9, "depth": 7, "roof": "onion"}], [], "roof must be"),
     ([{"width": 9, "depth": 7, "walls": "glass"}], [], "wall kind"),
     ([{"width": 9, "depth": 7, "rooms": ["ballroom"]}], [], "unknown room types"),
     ([{"width": 9, "depth": 7}, {"attach_to": "m0", "side": "up"}], [], "side must be"),

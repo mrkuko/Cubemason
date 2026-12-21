@@ -38,7 +38,7 @@ from collections import deque
 
 from mcstructure_mcp.structure import DATA_VERSIONS, Structure
 
-from . import footprint, parts, rooms, streets, yard
+from . import footprint, ornament, parts, rooms, streets, yard
 from .core import ALONG_RIGHT, DIRS, Canvas, axis_of, wall_cells
 from .footprint import SHAPES, shape_cells
 from .geometry import rect_cells
@@ -80,10 +80,14 @@ class Building:
         roof = dict(spec.get("roof") or {"shape": self.style.roof_shape})
         if roof.get("shape") not in ROOF_SHAPES:
             raise ValueError(f"building {self.id!r}: roof shape must be one of {', '.join(ROOF_SHAPES)}")
-        if self.shape != "box" and roof["shape"] != "flat":
-            self.notes.append(f"{self.id}: a {self.shape} building has a flat roof (not {roof['shape']})")
+        if self.shape != "box" and roof["shape"] not in ornament.ANY_SHAPE_ROOFS:
+            self.notes.append(f"{self.id}: a {self.shape} building takes a "
+                              f"{', '.join(ornament.ANY_SHAPE_ROOFS)} roof, not {roof['shape']}: it gets a flat roof")
             roof = {k: v for k, v in roof.items() if k not in ("ridge", "slope")} | {"shape": "flat"}
         self.roof = roof
+        self.detail = spec.get("detail") or self.style.detail
+        if self.detail not in ornament.DETAILS:
+            raise ValueError(f"building {self.id!r}: detail must be one of {', '.join(ornament.DETAILS)}")
         self.chimney = spec.get("chimney")
         self.ladder = spec.get("ladder")
         self.fins = bool(spec.get("fins"))
@@ -144,6 +148,8 @@ class Building:
             return self.plate + (min(w, d) + 1) // 2 + 1
         if shape == "flat":
             return self.plate + 2 + extra + (1 if self.roof.get("garden") else 0)
+        if shape in ornament.PROFILE_ROOFS:
+            return ornament.roof_top(self._cells[-1], shape, self.plate, self.roof.get("ridge", "x"))
         slope = self.roof.get("slope", "south")
         return self.plate + ((w if axis_of(slope) == "x" else d) + 1) // 2
 
@@ -387,6 +393,13 @@ def construct(bp: dict, name: str, minecraft_version: str = "26.3") -> tuple[Str
             b.top_y = parts.roof(c, tx1, tz1, tx2, tz2, b.plate, b.roof.get("ridge", "x"), st)["ridge_y"] + 1
         elif shape == "hipped":
             b.top_y = parts.hipped(c, tx1, tz1, tx2, tz2, b.plate, st)["top_y"]
+        elif shape in ornament.PROFILE_ROOFS:
+            b.top_y = ornament.profile_roof(c, cells[-1], b.plate, shape, st, b.roof.get("ridge", "x"))["top_y"]
+        elif shape == "flat" and _parapet(b.roof) not in ("solid", "none"):
+            extras = dict(garden=bool(b.roof.get("garden")), spire=max(0, min(2, int(b.roof.get("spire") or 0))))
+            b.top_y = ornament.parapet(c, cells[-1], b.plate, st, _parapet(b.roof), b.detail == "rich")
+            if any(extras.values()):
+                b.top_y = max(b.top_y, parts.cell_flat(c, cells[-1], b.plate, st, parapet=False, **extras)["top_y"])
         elif shape == "flat":
             extras = dict(garden=bool(b.roof.get("garden")), spire=max(0, min(2, int(b.roof.get("spire") or 0))))
             if b.is_box and b.roof.get("parapet", True):
@@ -549,6 +562,12 @@ def construct(bp: dict, name: str, minecraft_version: str = "26.3") -> tuple[Str
             parts.chimney(c, cx, cz, ch["side"], 0, b.h, b.top_y + 1, b.style)
             chimneys.append({"mass": b.id, "side": ch["side"], "x": cx, "z": cz, "top_y": b.top_y + 1})
 
+    # what stands out of the walls: plinths, ledges, sills and hoods, cornices (pilasters and piers when rich)
+    every = {at(x, z) for b in bs for i in range(b.storeys) for x, z in b.cells(i)}
+    for b in bs:
+        ornament.dress(c, [(b.floor_y(i), b.h, {at(x, z) for x, z in b.cells(i)}, b.walls_of(i).shifted(sx, sz),
+                            b.walls[i]) for i in range(b.storeys)], b.style, b.detail, every)
+
     # street furniture
     for o in objects:
         ox, oz = at(o["x"], o["z"])
@@ -578,6 +597,11 @@ def construct(bp: dict, name: str, minecraft_version: str = "26.3") -> tuple[Str
         "windows": windows, "furniture": furniture, "notes": notes, "blocks": len(s.blocks),
     }
     return s, summary
+
+
+def _parapet(roof: dict) -> str:
+    p = roof.get("parapet", True)
+    return "solid" if p is True else "none" if p is False else str(p)
 
 
 def _xyz(xz: tuple[int, int], y: int) -> tuple[int, int, int]:

@@ -160,10 +160,19 @@ def design_add_pier(segment: str, at: float = 0.5) -> str:
     return _do("add_pier", segment=segment, at=at)
 
 
-def design_set_roof(shape: Roof, ridge: Literal["x", "z"] | None = None, slope: Side | None = None) -> str:
-    """Stage 3. The roof: gable (ridge along x or z), hipped, flat or lean_to (slope: the side it runs down
-    to). Shaped cores take a flat roof."""
-    return _do("set_roof", shape=shape, ridge=ridge or "", slope=slope or "")
+def design_set_roof(shape: Roof, ridge: Literal["x", "z"] | None = None, slope: Side | None = None,
+                    parapet: Literal["solid", "balustrade", "crenellated", "none"] | None = None) -> str:
+    """Stage 3. The roof: gable or gambrel (ridge along x or z), hipped, mansard (steep sides, low top), tent (a
+    steep pyramid, for towers), dome, flat (parapet: solid, balustrade, crenellated or none) or lean_to (slope:
+    the side it runs down to). Shaped cores take flat, mansard, dome or tent."""
+    return _do("set_roof", shape=shape, ridge=ridge or "", slope=slope or "", parapet=parapet or "")
+
+
+def design_set_detail(level: Literal["plain", "simple", "rich"]) -> str:
+    """Stage 3. How much stands out of the walls: plain (flat walls), simple (a plinth, ledges at the floors,
+    sills and hoods on the windows, a cornice) or rich (and pilasters, corner piers, framed windows, a corbel
+    table under the cornice). Default: the style's."""
+    return _do("set_detail", level=level)
 
 
 RoomType = Literal[tuple(sorted({"living", "kitchen", "bedroom", "storage", "workshop", "shop", "library",
@@ -323,7 +332,7 @@ def design_render(view: Literal["se", "sw", "nw", "ne"] = "se"):
 
 TOOLS = [design_start, design_status, design_suggest, design_accept_suggestion, design_next_stage, design_back_to,
          design_set_brief, design_set_massing, design_set_setback, design_set_supports, design_set_wall,
-         design_add_pier, design_set_roof, design_set_rooms, design_add_partition, design_remove_partition,
+         design_add_pier, design_set_roof, design_set_detail, design_set_rooms, design_add_partition, design_remove_partition,
          design_set_room, design_add_stairs, design_add_ladder, design_add_atrium, design_add_chimney,
          design_remove_vertical, design_set_entrance, design_add_door, design_remove_door, design_fill_windows,
          design_add_window, design_remove_window, design_furnish, design_add_piece, design_move_piece,

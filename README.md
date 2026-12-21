@@ -158,8 +158,9 @@ faces). A storey stands on `floor_y`; its walls occupy `floor_y+1 .. floor_y+3` 
 - **masses** (blocks of building): the first stands on its own, each later one is attached to a side of an
   earlier one (sharing that wall) or stands apart. Each has a size, storeys, a style, a wall kind per storey
   (`timber`, `stone`, `log`, `plaster`, `brick`, or `stone_then_timber`...), a roof (`gable`, `hipped`, `flat`
-  with a parapet, `lean_to`), doors (1 or 2 wide), a chimney, and **rooms**: per storey a room type, or a list
-  of room types to divide that floor into with partition walls and doorways.
+  with a parapet, `lean_to`, `mansard`, `gambrel`, `dome`, `tent`), a **detail** level, doors (1 or 2 wide), a
+  chimney, and **rooms**: per storey a room type, or a list of room types to divide that floor into with
+  partition walls and doorways.
 - **features** round the masses: `field` (farmland, irrigation, crops, a scarecrow), `pen` (fence, gate, hay,
   water), `well`, `haystack`, `woodpile`, `garden`, placed beside a mass or another feature.
 
@@ -209,6 +210,23 @@ blueprint building can be more than a box:
 
 Styles have optional blocks for these: `railing`, `accent`, `glow` and `finial`.
 
+### Depth, ornament and roofs
+
+Walls are not left flat: after a building is built, a detail pass ([cubemason/ornament.py](cubemason/ornament.py))
+adds what stands out of them, in the style's `trim`, only into empty space and never in front of a door:
+
+| `detail` | What stands out |
+|---|---|
+| `plain` | nothing |
+| `simple` (default) | a sloped plinth at the foot of the walls, a ledge at every floor line, a sill and a drip hood on every window, a cornice under the roof's edge |
+| `rich` | the above, windows framed past their sides, a corbel table under the cornice, pilasters standing out of stone, plaster, brick and panel walls, piers round the corners (in the style's `pier`) |
+
+It is set per building in a blueprint or a plan (`"detail": "rich"`), or for a style. Roofs: besides `gable`,
+`hipped`, `flat` and `lean_to`, a **mansard** (steep sides, a low hipped top), a **gambrel** (a barn roof with
+closed gable ends), a **dome** and a **tent** (a steep pyramid for towers), drawn from a height map over the
+footprint, so `mansard`, `dome` and `tent` also fit hex, octagon and round buildings. A flat roof's `parapet`
+is `true` (solid), `"balustrade"`, `"crenellated"` or `false`.
+
 ### Staged design (in progress)
 
 A building can also be **designed in stages** with a steering program that leads the AI (or a person, or
@@ -242,7 +260,8 @@ across an opening, and every piece returns its openings (side, middle cell, widt
 ## Styles
 
 House styles (`house`, `building` and the parts). A style decides the blocks *and* the construction: the
-wall kind of the ground and upper floors, the default roof, corner blocks and floor bands.
+wall kind of the ground and upper floors, the default roof, corner blocks and floor bands, and how much
+ornament stands out of the walls (`trim`, `pier`, `detail`).
 
 | Style | Look | Walls | Roof |
 |---|---|---|---|

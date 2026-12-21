@@ -146,7 +146,8 @@ class Session:
                "accept_suggestion. Then next_stage.",
             2: "Wings, towers and the plot come in a later version: next_stage.",
             3: "set_supports (system), set_wall per segment (solid, arcade with an arch, open, glazed), add_pier, "
-               "set_roof; or accept_suggestion. Fix the issues, then next_stage.",
+               "set_roof, set_detail (how much stands out of the walls); or accept_suggestion. Fix the issues, then "
+               "next_stage.",
             6: "set_entrance (a segment of the front: it faces the street), then add_door between rooms (and "
                "add_door(room, outside)) until every room can be reached; or accept_suggestion. Then next_stage.",
             7: "fill_windows (every_bay, every_other or none), add_window / remove_window by bay (like S.1@0.b2); "
@@ -418,22 +419,39 @@ class Session:
         self._changed()
         return [f"a pier in {s.id} (on every storey of face {s.face})"]
 
-    def t_set_roof(self, shape: str, ridge: str = "", slope: str = "") -> list[str]:
+    def t_set_roof(self, shape: str, ridge: str = "", slope: str = "", parapet: str = "") -> list[str]:
+        """The roof: gable, hipped, flat, lean_to, mansard, gambrel, dome or tent; a shaped core takes flat,
+        mansard, dome or tent. parapet (flat): solid, balustrade, crenellated or none."""
+        from ..ornament import ANY_SHAPE_ROOFS, PARAPETS
         self._at(3)
         if shape not in ROOF_SHAPES:
             raise Refused(f"unknown roof {shape!r}", list(ROOF_SHAPES))
         core = self.design.get("core") or {}
-        if core.get("shape", "box") != "box" and shape != "flat":
-            raise Refused(f"a {core.get('shape')} core takes a flat roof", ["flat"])
-        roof = {"shape": shape}
-        if shape == "gable":
+        if core.get("shape", "box") != "box" and shape not in ANY_SHAPE_ROOFS:
+            raise Refused(f"a {core.get('shape')} core takes these roofs", list(ANY_SHAPE_ROOFS))
+        if parapet and (shape != "flat" or parapet not in PARAPETS):
+            raise Refused("a parapet goes on a flat roof: " + ", ".join(PARAPETS), list(PARAPETS))
+        roof = {"shape": shape, **({"parapet": parapet} if parapet else {})}
+        if shape in ("gable", "gambrel"):
             roof["ridge"] = ridge if ridge in ("x", "z") else ("x" if core.get("width", 0) >= core.get("depth", 0)
                                                                and core.get("front") in ("N", "S") else "z")
         if shape == "lean_to":
             roof["slope"] = slope if slope in SIDES4 else "S"
         self.design["structure"]["roof"] = roof
         self._changed()
-        return [f"roof: {shape}" + (f", ridge along {roof['ridge']}" if "ridge" in roof else "")]
+        return [f"roof: {shape}" + (f", ridge along {roof['ridge']}" if "ridge" in roof else "") +
+                (f", {parapet} parapet" if parapet else "")]
+
+    def t_set_detail(self, level: str) -> list[str]:
+        """How much stands out of the walls: plain, simple (plinth, ledges, sills and hoods, cornice) or rich
+        (and pilasters, corner piers, framed windows, a corbel table)."""
+        from ..ornament import DETAILS
+        self._at(3)
+        if level not in DETAILS:
+            raise Refused(f"detail: {', '.join(DETAILS)}", list(DETAILS))
+        self.design["structure"]["detail"] = level
+        self._changed()
+        return [f"detail: {level}"]
 
     # ---- stage 4: rooms and vertical elements
     def _room(self, rid: str):

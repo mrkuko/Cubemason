@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from mcstructure_mcp.structure import DATA_VERSIONS, Structure
 
-from .. import parts
+from .. import ornament, parts
 from ..core import DIRS, Canvas
 from ..styles import Style, get_style
 from . import arches
@@ -117,8 +117,14 @@ def build(design: dict, d: Derived, minecraft_version: str = "26.3", partitions:
     plate = top.y + top.height
     shape = d.roof["shape"]
     tx1, tz1, tx2, tz2 = top.box
-    if shape == "flat" or d.shape != "box":
-        parts.cell_flat(c, top.cells, plate, st, garden=bool(d.roof.get("garden")),
+    detail = (design.get("structure") or {}).get("detail") or st.detail
+    if shape in ornament.PROFILE_ROOFS:
+        ornament.profile_roof(c, top.cells, plate, shape, st, d.roof.get("ridge", "x"))
+    elif shape == "flat" or d.shape != "box":
+        kind = d.roof.get("parapet") or "solid"
+        if kind != "solid":
+            ornament.parapet(c, top.cells, plate, st, kind, detail == "rich")
+        parts.cell_flat(c, top.cells, plate, st, parapet=kind == "solid", garden=bool(d.roof.get("garden")),
                         spire=int(d.roof.get("spire") or 0))
     elif shape == "gable":
         parts.roof(c, tx1, tz1, tx2, tz2, plate, d.roof.get("ridge", "x"), st)
@@ -153,6 +159,10 @@ def build(design: dict, d: Derived, minecraft_version: str = "26.3", partitions:
             c.put(x, y, z, "air")
         for x, y, z, b in v.blocks:
             c.put(x, y, z, b)
+    # what stands out of the walls (ornament.py)
+    every = {cell for sto in d.storeys for cell in sto.cells}
+    ornament.dress(c, [(sto.y, sto.height, sto.cells, sto.walls, kinds[i]) for i, sto in enumerate(d.storeys)], st,
+                   detail, every)
     # furniture and lamps, into the free space of their rooms
     from ..rooms import place
     for p in getattr(d, "furniture", ()):

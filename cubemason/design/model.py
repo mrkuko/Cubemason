@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from ..core import bay_posts
 from ..footprint import Walls, edge, shape_cells
 from ..geometry import rect_cells
+from ..ornament import ANY_SHAPE_ROOFS, PROFILE_ROOFS, roof_top
 from ..styles import ROOF_SHAPES
 from ..styles import get_style
 from . import arches
@@ -301,15 +302,19 @@ def derive(design: dict, rules: Ruleset) -> Derived:
     roof = dict(st_dec.get("roof") or {"shape": "flat" if shape != "box" else "gable"})
     if roof.get("shape") not in ROOF_SHAPES:
         roof = {"shape": "flat"}
-    if shape != "box" and roof["shape"] != "flat":
-        issue(f"a {shape} core takes a flat roof only", ["set_roof(flat)"], stage=3)
+    if shape != "box" and roof["shape"] not in ANY_SHAPE_ROOFS:
+        issue(f"a {shape} core takes a {', '.join(ANY_SHAPE_ROOFS)} roof", [f"set_roof({r})" for r in ANY_SHAPE_ROOFS],
+              stage=3)
         roof = {"shape": "flat"}
     tx1, tz1, tx2, tz2 = top_storey.box
     w, d = tx2 - tx1 + 1, tz2 - tz1 + 1
     plate = len(storeys) * h
-    top = plate + {"gable": ((d if roof.get("ridge", "x") == "x" else w) + 1) // 2 + 1,
-                   "hipped": (min(w, d) + 1) // 2 + 1, "flat": 2,
-                   "lean_to": ((w if roof.get("slope", "S") in ("E", "W") else d) + 1) // 2}[roof["shape"]]
+    if roof["shape"] in PROFILE_ROOFS:
+        top = roof_top(top_storey.cells, roof["shape"], plate, roof.get("ridge", "x"))
+    else:
+        top = plate + {"gable": ((d if roof.get("ridge", "x") == "x" else w) + 1) // 2 + 1,
+                       "hipped": (min(w, d) + 1) // 2 + 1, "flat": 2,
+                       "lean_to": ((w if roof.get("slope", "S") in ("E", "W") else d) + 1) // 2}[roof["shape"]]
     limit = (design.get("site") or {}).get("max_height")
     if limit and top + 1 > int(limit):
         issue(f"the building is {top + 1} high; the site allows {limit}", ["fewer storeys", "lower storeys",

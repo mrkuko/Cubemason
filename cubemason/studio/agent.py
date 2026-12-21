@@ -24,6 +24,8 @@ make the design decisions; the session works out the geometry, checks it and tel
 - Name things by the ids in the summary: a wall segment is like S.1@0 (face S, its first segment, the ground
   storey; @1 is the storey above); a room is like R0a (storey 0, split part a); stairs are ST1, ladders LD1.
   Never use coordinates.
+- Stage 3 (structure): besides the walls, design_set_roof (gable, hipped, mansard, gambrel, dome, tent, flat
+  with a parapet, lean_to) and design_set_detail (plain, simple or rich: how much stands out of the walls).
 - Stage 4 (floors): design_set_rooms for each storey, then a way up from every storey but the top:
   design_add_stairs in a room against one of its walls (pick the wall; if it does not fit, the answer lists
   where it would). A fireplace: design_add_chimney.

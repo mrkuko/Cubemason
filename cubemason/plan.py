@@ -24,6 +24,8 @@ from .core import DIRS, OPPOSITE, axis_of, bay_posts, wall_cells
 from .house import STOREY_HEIGHT, _windows_on
 from . import rooms as room_types
 from .rooms import ROOM_NAMES
+from .geometry import rect_cells
+from .ornament import DETAILS, PROFILE_ROOFS, roof_top
 from .styles import ROOF_SHAPES, WALL_KINDS, Style, get_style
 
 SIDES = ("north", "east", "south", "west")
@@ -42,10 +44,13 @@ MASS_FIELDS = {
     "offset": (0, "blocks to shift from the aligned position, along the wall"),
     "x": (0, "for a mass that is not attached: x of its north-west corner (the first mass is at 0, 0)"),
     "z": (0, "for a mass that is not attached: z of its north-west corner"),
-    "roof": (None, "gable, hipped, flat (with a parapet) or lean_to (default: the style's)"),
+    "roof": (None, "gable, hipped, flat (with a parapet), lean_to, mansard, gambrel, dome or tent (default: the "
+                   "style's)"),
     "ridge": ("auto", "gable: x or z, the direction the ridge runs (auto: away from the host, else along the "
                       "longer side)"),
     "slope": (None, "lean_to: the side it slopes down to (default: away from the host, else south)"),
+    "detail": (None, "plain, simple or rich: how much stands out of the walls (plinth, ledges, sills and hoods, "
+                     "cornice; rich: pilasters, corner piers, framed windows) (default: the style's)"),
     "walls": ("style", "the wall kind of every storey (" + ", ".join(WALL_KINDS) + "), or ground_then_upper "
                        "like stone_then_timber (default: the style's)"),
     "jetty": (None, "upper storeys overhang by one on the free long sides (default: on for 2+ storeys of "
@@ -91,6 +96,7 @@ class Mass:
     side: str | None = None                  # the side of the host it stands on
     x1: int = 0
     z1: int = 0
+    detail: str | None = None                # how much stands out of the walls (ornament.DETAILS)
     ridge: str = "x"
     slope: str = "south"
     jetty: bool = False
@@ -215,6 +221,9 @@ def _parse(spec_list: list[dict], default_style: str | Style) -> list[Mass]:
         if ridge not in ("x", "z"):
             raise ValueError(f"mass {mid!r}: ridge must be auto, x or z, not {ridge!r}")
         m.ridge = ridge
+        m.detail = get("detail")
+        if m.detail is not None and m.detail not in DETAILS:
+            raise ValueError(f"mass {mid!r}: detail must be one of {', '.join(DETAILS)}, not {m.detail!r}")
         m.slope = _check_side(get("slope") or (m.side if m.host else "south"), f"mass {mid!r}: slope")
         door = get("door") or (None if m.host else "south")
         m.door = None if door in (None, "none") else _check_side(door, f"mass {mid!r}: door")
@@ -310,6 +319,8 @@ def _roof_top(m: Mass, notes: list[str]) -> int:
         return m.plate + (min(w, d) + 1) // 2 + 1
     if m.roof == "flat":
         return m.plate + 2
+    if m.roof in PROFILE_ROOFS:
+        return roof_top(rect_cells(*m.boxes[-1]), m.roof, m.plate, m.ridge or "x")
     run = (w if axis_of(m.slope) == "x" else d) + 1
     return m.plate + run // 2
 
@@ -551,10 +562,11 @@ def plan_to_blueprint(masses: list[dict], style: str | Style = "spruce", chimney
         "buildings": [{
             "id": m.id, "style": m.style.name, "box": list(m.box), "storeys": m.storeys, "walls": m.walls,
             "jetty": m.jetty_sides,
-            "roof": {"shape": m.roof, **({"ridge": m.ridge} if m.roof == "gable" else
+            "roof": {"shape": m.roof, **({"ridge": m.ridge} if m.roof in ("gable", "gambrel") else
                                         {"slope": m.slope} if m.roof == "lean_to" else {})},
             "chimney": chimneys.get(m.id), "ladder": ladders.get(m.id),
             "attached_to": m.host.id if m.host else None, "side": m.side,
+            **({"detail": m.detail} if m.detail else {}),
         } for m in ms],
         "floors": floors,
         "yard": [{"id": f.id, "type": f.kind, "box": list(f.box), **f.opts} for f in feats],
