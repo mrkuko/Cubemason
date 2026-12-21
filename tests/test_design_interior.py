@@ -280,3 +280,22 @@ def test_stage_8_tools(tmp_path, monkeypatch):
     out = json.loads(dt.design_add_piece("R0a", "plant", at="corner"))
     assert "error" not in out or out["options"]
     assert {"design_furnish", "design_add_piece", "design_move_piece", "design_remove_piece"} <= dt.MUTATING
+
+
+def test_a_bed_lies_along_the_wall_in_a_narrow_bedroom_and_a_missing_one_is_an_issue():
+    """Found by the first run with the local model: 2-wide bedrooms got no bed, quietly."""
+    s = to_stage_8(11, 8, 2, rooms=[["kitchen", "living"], ["bedroom", "bedroom", "storage"]])
+    assert s.stage == 8, s.open_issues()
+    s.call("accept_suggestion")
+    d = s.derived
+    for r in (r for rs in d.rooms.values() for r in rs.values() if r.type == "bedroom"):
+        beds = [p for p in d.furniture if p.room == r.id and p.piece == "bed"]
+        assert beds and (not beds[0].error or any(beds[0].id in i["what"] for i in s.open_issues())), r.id
+
+
+def test_no_door_to_the_outside_above_the_ground_storey():
+    s = to_stage_8()
+    s.call("back_to", {"stage": 6})
+    upstairs = sorted(s.derived.rooms[1])[0]
+    out = s.call("add_door", {"room": upstairs, "to": "outside"})
+    assert "opens onto nothing" in out["error"]

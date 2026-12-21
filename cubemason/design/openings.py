@@ -63,11 +63,14 @@ def anchor_of(seg) -> dict:
 
 
 def _blocked_inside(d, storey: int) -> set:
-    """Floor cells next to the walls that a stair, ladder or chimney takes (no window or door there)."""
+    """Floor cells that a stair, ladder or chimney takes, and where the floor is cut for one (no window or door
+    beside them: a door must open onto floor)."""
     out = set()
+    floor_y = d.storeys[storey].y if storey < len(d.storeys) else None
     for v in d.verticals:
         if v.error:
             continue
+        out |= {(x, z) for x, y, z in v.holes if y == floor_y}
         if v.storey == storey:
             out |= v.keep
         if v.storey + 1 == storey:

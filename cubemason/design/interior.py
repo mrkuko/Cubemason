@@ -283,6 +283,9 @@ class _Layout:
             spots = [(x, z, f) for x, z in self._by_centre() for f in ("S",)]
         else:
             spots = [(x, z, s if piece in HEAD_TO_WALL else OPP[s]) for x, z, s in ring if not wall or s == wall]
+            if piece in HEAD_TO_WALL:                    # or lying along the wall, its head towards a corner
+                along = {"N": ("E", "W"), "S": ("E", "W"), "E": ("N", "S"), "W": ("N", "S")}
+                spots += [(x, z, f) for x, z, s in ring if not wall or s == wall for f in along[s]]
             if wall and not spots:
                 return [], f"the room has no {SIDE[wall]} wall free of corners"
         for x, z, f in spots:
@@ -481,7 +484,7 @@ def derive_furniture(design: dict, rules, d, issue, style) -> None:
                             pl.cells |= set(furniture.cells(p))
                 d.furniture.append(pl)
                 placed_pieces += pl.pieces
-                if pl.error and not pl.auto:
+                if pl.error and (not pl.auto or it.get("essential")):
                     others = [f"move_piece({pl.id}, wall={s})" for s in SIDES if s != pl.wall] if pl.at == "wall" else []
                     issue(f"{pl.id} ({pl.piece}) in {rid}: {pl.error}",
                           others[:3] + [f"move_piece({pl.id}, at=corner)" if pl.at != "corner" else

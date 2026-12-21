@@ -619,6 +619,11 @@ class Session:
         r = self._room(room)
         if to != "outside":
             self._room(to)
+        elif r.storey > 0:
+            raise Refused(f"{r.id} is on storey {r.storey + 1}: a door to the outside there opens onto nothing (doors "
+                          f"onto balconies come with them). Reach it from inside: a door to a room the stair reaches, "
+                          f"or move the stair", [f"add_door({r.id}, {o})" for o in self.neighbours(r.id)] +
+                          ["back_to(4) and move the stair"])
         n = 1 + len(self.design["doors"])
         spec = {"id": f"D{n}", "room": r.id, "to": to, **({"width": int(width)} if width else {})}
         self.design["doors"].append(spec)
@@ -927,7 +932,7 @@ class Session:
                     for r in pending:
                         if r.id in done:
                             continue
-                        via = next((n for n in self.neighbours(r.id) if n in done), None)
+                        via = next((n for n in self.neighbours(r.id) if n in done and self._door_fits(n, r.id)), None)
                         if via:
                             add(f"a door from {via} to {r.id}", "add_door", room=via, to=r.id)
                             done.add(r.id)
@@ -950,6 +955,13 @@ class Session:
                 shape = "flat" if core.get("shape", "box") != "box" else STYLES[b.get("style", r.style)].roof_shape
                 add(f"a {shape} roof", "set_roof", shape=shape)
         return out
+
+    def _door_fits(self, a: str, b: str) -> bool:
+        """Whether a door between two rooms would fit (tried on a copy of the design)."""
+        trial = clone(self.design)
+        trial["doors"].append({"id": "TRY", "room": a, "to": b})
+        dr = next((x for x in derive(trial, self.rules).doors if x.id == "TRY"), None)
+        return dr is not None and not dr.error
 
     def _reached_rooms(self, d: Derived) -> set[str]:
         """Rooms joined to the entrance by doors and the vertical elements (a plan-level reckoning, for the
