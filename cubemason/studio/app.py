@@ -33,7 +33,7 @@ from mcstructure_mcp.export import to_mcfunction, to_schem
 from .. import __version__, tools
 from .. import streets, yard
 from ..house import house_blueprint
-from ..construct import construct
+from ..construct import construct, furnish_room
 from .. import furniture
 from ..design import plan as design_plan, tools as design_tools
 from ..footprint import SHAPES
@@ -508,6 +508,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             if path == "/api/design/act":
                 return self._json(design_act(body))
+            if path == "/api/blueprint/furnish":
+                return self._json(furnish_room(body["blueprint"], int(body["floor"]), str(body["building"]),
+                                              int(body["x"]), int(body["z"])))
             if path == "/api/stop":
                 AGENT.stop()
                 return self._json({"ok": True})

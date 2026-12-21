@@ -188,6 +188,55 @@ def room_regions(b: Building, i: int, floor: dict) -> list[tuple[str, set]]:
     return out
 
 
+def furnish_room(bp: dict, floor: int, building: str, x: int, z: int) -> dict:
+    """Lay out again the room of a blueprint that holds (x, z), for the type its marker gives, the way
+    plan_to_blueprint does: the room type's pieces along its walls, the ways in (doors, doorways, the ladder)
+    kept clear, off the cells of other rooms' furniture. Returns {"type", "cells", "furniture"}; the editor
+    replaces the furniture standing in those cells with it."""
+    import random
+
+    from . import furniture as pieces_mod
+    spec = next((s for s in bp.get("buildings") or [] if str(s.get("id")) == str(building)), None)
+    if spec is None:
+        raise ValueError(f"No building {building!r} in the blueprint.")
+    b = Building(spec, bp.get("style") or "spruce")
+    i = int(floor)
+    if not 0 <= i < b.storeys:
+        raise ValueError(f"{b.id} has storeys 0-{b.storeys - 1}.")
+    f = next((fl for fl in bp.get("floors") or [] if int(fl.get("index", 0)) == i), {})
+    region = next(((n, cells) for n, cells in room_regions(b, i, f) if (int(x), int(z)) in cells), None)
+    if region is None:
+        raise ValueError(f"{x}, {z} is not inside a room of {b.id} on floor {i}.")
+    kind, cells = region
+    xs, zs = [c[0] for c in cells], [c[1] for c in cells]
+    box = (min(xs), min(zs), max(xs), max(zs))
+    taken = {(cx, cz) for cx in range(box[0], box[2] + 1) for cz in range(box[1], box[3] + 1)} - cells
+    keep: set = set()
+    walls = b.walls_of(i)
+    for o in f.get("openings", []):
+        if o.get("kind") not in ("door", "doorway"):
+            continue
+        ox, oz = int(o["x"]), int(o["z"])
+        run = (walls.run(ox, oz, max(1, int(o.get("width", 1)))) if o.get("building") == b.id and
+               walls.side(ox, oz) else None) or [(ox, oz)]
+        for cx, cz in run:
+            keep |= {(cx + dx, cz + dz) for dx, dz in DIRS.values()} & cells
+    if b.ladder and b.storeys > 1:
+        lx, lz = int(b.ladder["x"]), int(b.ladder["z"])
+        taken.add((lx, lz))
+        keep |= {(lx + dx, lz + dz) for dx, dz in DIRS.values()} & cells
+    for p in f.get("furniture", []):
+        if p.get("building") == b.id and (int(p["x"]), int(p["z"])) not in cells:
+            try:
+                taken |= set(pieces_mod.cells(p))
+            except (KeyError, ValueError):
+                pass
+    rng = random.Random(f"{bp.get('seed', 0)}:{b.id}:{i}:{min(cells)}:{kind}")
+    laid = rooms.arrange(box, kind, rng, taken, keep) if kind in rooms.ROOMS else []
+    laid = [p for p in laid if (int(p["x"]), int(p["z"])) in cells]
+    return {"type": kind, "cells": sorted(cells), "furniture": [{"building": b.id, **p} for p in laid]}
+
+
 def construct(bp: dict, name: str, minecraft_version: str = "26.3") -> tuple[Structure, dict]:
     """Build a blueprint as a new structure. Returns the structure and where everything went, with notes on
     what was left out."""

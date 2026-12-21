@@ -1594,6 +1594,7 @@ function addAt(x, z) {
       BP.buildings.push({ id, style: BP.style || "spruce", box: [x, z, x + 6, z + 4], storeys: 1, walls: null, jetty: [],
         roof: { shape: (cat && cat.styles.find(s => s.name === BP.style) || {}).roof || "gable", ridge: "x" }, chimney: null, ladder: null });
       bpSel = { kind: "building", i: BP.buildings.length - 1 };
+      const note = shareWalls(BP.buildings[bpSel.i], null); if (note) bpNote(note);
     } else if (t.startsWith("ground:")) {
       paintCell(x, z, t.slice(7)); bpPaint = true;
     } else if (t.startsWith("obj:")) {
@@ -1661,6 +1662,7 @@ function addAt(x, z) {
     if (reg && reg.marker) reg.marker.type = t.slice(5);
     else f.rooms.push({ building: b.id, type: t.slice(5), x, z });
     bpSel = { kind: "room", i: f.rooms.findIndex(r => r.building === b.id && reg && reg.cells.some(c => c[0] === r.x && c[1] === r.z)) };
+    refurnish(b, +i, reg && reg.marker ? reg.marker : { x, z });
   } else if (t.startsWith("piece:")) {
     const type = t.slice(6);
     f.furniture.push({ building: b.id, type, x, z, facing: "south", ...(type === "rug" ? { w: 2, d: 2, color: "red" } : {}) });
@@ -1735,6 +1737,7 @@ function fillWindows(b, i) {
   const f = floorOf(i), W = wallsOf(b, i), kind = (b.walls || [])[Math.min(i, (b.walls || []).length - 1)] || "";
   const posts = W.posts(kind === "panel" ? 3 : 4), taken = new Set();
   for (const o of f.openings) if (o.building === b.id) for (const c of openingCells(o, b, i)) taken.add(c + "");
+  for (const o of BP.buildings) if (o !== b && o.storeys > i) for (const k of cellsOf(o, i)) taken.add(k);   // a shared wall
   const h = Math.max(1, Math.min(3, (b.storey_height || 4) - 3 + (kind === "panel" ? 0 : 1))), most = kind === "panel" ? 5 : 2;
   let added = 0;
   for (const face of W.faces) {
@@ -1772,6 +1775,70 @@ function resizeBuilding(b, edge, d) {
   if (b.chimney && b.chimney.side === edge) { b.chimney.x += dx; b.chimney.z += dz; }
   b.box = box;
 }
+// ---- buildings that stand wall to wall share one wall
+function touching(b, o) {
+  // the side of box b that stands against box o (walls in neighbouring rows, side by side for 3 or more)
+  if ((b.shape || "box") !== "box" || (o.shape || "box") !== "box") return null;
+  const [x1, z1, x2, z2] = b.box, [p1, q1, p2, q2] = o.box;
+  const alongZ = Math.min(z2, q2) - Math.max(z1, q1) + 1, alongX = Math.min(x2, p2) - Math.max(x1, p1) + 1;
+  if (alongZ >= 3 && x1 === p2 + 1) return "west";
+  if (alongZ >= 3 && x2 === p1 - 1) return "east";
+  if (alongX >= 3 && z1 === q2 + 1) return "north";
+  if (alongX >= 3 && z2 === q1 - 1) return "south";
+  return null;
+}
+function shareWalls(b, edge) {
+  // b moves one block onto its neighbour's wall (or its dragged edge stretches onto it): one wall for both
+  const o = BP.buildings.find(o => o !== b && touching(b, o));
+  if (!o) return "";
+  const side = touching(b, o), [dx, dz] = DIR[side];
+  if (edge === side) resizeBuilding(b, side, dx || dz); else moveBuilding(b, dx, dz);
+  return `${b.id} shares its ${side} wall with ${o.id}` + joinOpenings(b, o);
+}
+function joinOpenings(b, o) {
+  // on every storey both have: no windows or doors in the shared wall, and a doorway through it
+  let added = 0, removed = 0;
+  for (const f of BP.floors) {
+    const i = f.index; if (i >= b.storeys || i >= o.storeys) continue;
+    const other = cellsOf(o, i), shared = [...cellsOf(b, i)].filter(k => other.has(k)).map(k => k.split(",").map(Number));
+    const isShared = new Set(shared.map(c => c + ""));
+    let doorAt = null;
+    f.openings = f.openings.filter(w => {
+      if (w.building !== b.id && w.building !== o.id) return true;
+      const cells = openingCells(w, bld(w.building), i);
+      if (!cells.some(c => isShared.has(c + ""))) return true;
+      if (w.kind === "doorway") return true;
+      if (w.kind === "door" && !doorAt) doorAt = [w.x, w.z];
+      removed++;
+      return false;
+    });
+    if (f.openings.some(w => w.kind === "doorway" && isShared.has(w.x + "," + w.z))) continue;
+    // a cell of the shared wall with shared wall either side of it (not a corner of either building)
+    const mid = shared.filter(([x, z]) => (isShared.has((x - 1) + "," + z) && isShared.has((x + 1) + "," + z)) ||
+                                          (isShared.has(x + "," + (z - 1)) && isShared.has(x + "," + (z + 1))))
+      .filter(([x, z]) => wallSide(b, i, x, z) && wallSide(o, i, x, z));
+    if (!mid.length) continue;
+    const c = doorAt && mid.some(m => m[0] === doorAt[0] && m[1] === doorAt[1]) ? doorAt : mid[Math.floor(mid.length / 2)];
+    f.openings.push({ kind: "doorway", building: b.id, x: c[0], z: c[1], side: wallSide(b, i, c[0], c[1]) });
+    added++;
+  }
+  return (removed ? `; ${removed} window${removed > 1 ? "s" : ""}/door${removed > 1 ? "s" : ""} in it taken out` : "") +
+    (added ? "; a doorway through it" : "");
+}
+
+// ---- a room laid out again for its type (the server arranges it the way a plan does)
+async function refurnish(b, i, marker) {
+  let r;
+  try { r = await api("/api/blueprint/furnish", { blueprint: BP, floor: i, building: b.id, x: marker.x, z: marker.z }); }
+  catch (e) { return bpNote(e.message, true); }
+  const f = floorOf(i), cells = new Set(r.cells.map(c => c[0] + "," + c[1]));
+  f.furniture = f.furniture.filter(p => !(p.building === b.id && cells.has(p.x + "," + p.z)));
+  f.furniture.push(...r.furniture);
+  if (bpSel && bpSel.kind === "furniture") bpSel = null;
+  bpNote(`${r.type}: ${r.furniture.length} piece${r.furniture.length === 1 ? "" : "s"} laid out`);
+  drawBlueprint();
+}
+
 function applyMove(sel, dx, dz, cell) {
   const f = bpFloor === "site" ? null : floorOf(bpFloor);
   if (sel.kind === "building") return sel.edge ? resizeBuilding(BP.buildings[sel.i], sel.edge, sel.edge === "east" || sel.edge === "west" ? dx : dz) : moveBuilding(BP.buildings[sel.i], dx, dz);
@@ -1839,7 +1906,10 @@ window.addEventListener("pointermove", e => {
 window.addEventListener("pointerup", () => {
   bpPaint = false;
   if (!bpDrag) return;
-  if (bpDrag.moved) { bpUndoStack.push(bpDrag.before); bpDirty = true; }
+  if (bpDrag.moved) {
+    bpUndoStack.push(bpDrag.before); bpDirty = true;
+    if (bpSel && bpSel.kind === "building") { const note = shareWalls(BP.buildings[bpSel.i], bpSel.edge); if (note) bpNote(note); }
+  }
   bpDrag = null; bpVB = null; drawBlueprint();
 });
 
@@ -1905,7 +1975,11 @@ function renderInspector() {
     if (o.type === "rug") h += insField("Size (w × d) and colour", `<input type="number" min="1" max="12" data-k="w" value="${o.w || 2}"><input type="number" min="1" max="12" data-k="d" value="${o.d || 2}">` +
       insSel("color", ["red", "brown", "green", "blue", "gray", "white", "yellow", "orange", "cyan", "purple"], o.color || "red"));
   }
-  h += `<div class="row">${k === "furniture" ? `<button data-act="rot" title="R">Turn</button>` : ""}<button data-act="del" title="Delete">Delete</button></div>`;
+  const share = k === "building" && BP.buildings.some(x => x !== o && touching(o, x));
+  h += `<div class="row">${k === "furniture" ? `<button data-act="rot" title="R">Turn</button>` : ""}` +
+    (k === "room" ? `<button data-act="refurnish" title="Lay the room out again for its type">Refurnish</button>` : "") +
+    (share ? `<button data-act="share" title="It stands wall to wall with another building: move it onto that wall so both share one">Share walls</button>` : "") +
+    `<button data-act="del" title="Delete">Delete</button></div>`;
   el.innerHTML = h; el.classList.add("on");
 }
 $("bpInspect").addEventListener("change", e => {
@@ -1945,6 +2019,7 @@ $("bpInspect").addEventListener("change", e => {
     else { const c = wallCells(o.box, v), [mx, mz] = c[Math.floor(c.length / 2)], [dx, dz] = DIR[v]; o.chimney = { side: v, x: mx + dx, z: mz + dz }; }
   } else o[key] = v;
   drawBlueprint();
+  if (bpSel.kind === "room" && key === "type") refurnish(bld(o.building), +bpFloor, o);   // the room's furniture follows its type
 });
 function deleteSel() {
   const o = selObj(); if (!o) return;
@@ -1965,6 +2040,9 @@ $("bpInspect").addEventListener("click", e => {
   const a = e.target.dataset.act;
   if (a === "del") deleteSel();
   if (a === "rot") rotateSel();
+  const o = selObj();
+  if (a === "share" && o) { snap(); bpNote(shareWalls(o, null)); drawBlueprint(); }
+  if (a === "refurnish" && o) { snap(); refurnish(bld(o.building), +bpFloor, o); }
 });
 window.addEventListener("keydown", e => {
   if (bpView !== "bp" || !BP || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
