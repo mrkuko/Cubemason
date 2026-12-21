@@ -24,12 +24,14 @@ from collections import deque
 
 from mcstructure_mcp.structure import DATA_VERSIONS, Structure
 
-from . import parts, rooms, yard
+from . import parts, rooms, streets, yard
 from .core import ALONG_RIGHT, DIRS, Canvas, axis_of, wall_cells
 from .house import STOREY_HEIGHT
-from .styles import ROOF_SHAPES, WALL_KINDS, Style, get_style
+from .styles import ROOF_SHAPES, WALL_KINDS, Style, get_street_style, get_style
 
 SIDES = ("north", "east", "south", "west")
+#: ground roles: the street style's blocks a ground cell can be
+STREET_ROLES = ("border", "channel", "channel_light", "paving", "inlay", "ring", "centre", "centre_light", "lamp_foot")
 MARGIN = 4              # room round the walls: eaves, jetty, shutters, chimney
 PATH = 4                # path length in front of a door
 
@@ -130,8 +132,11 @@ def construct(bp: dict, name: str, minecraft_version: str = "26.3") -> tuple[Str
     notes = list(bp.get("notes") or [])
     default_style = bp.get("style") or "spruce"
     specs = bp.get("buildings") or []
-    if not specs:
-        raise ValueError("A blueprint needs at least one building.")
+    ground = [(int(x), int(z), str(role)) for x, z, role in bp.get("ground") or []]
+    objects = bp.get("objects") or []
+    if not specs and not ground and not objects:
+        raise ValueError("A blueprint needs at least one building, some ground or an object.")
+    street = get_street_style(bp.get("street_style") or "quartz_copper")
     bs = [Building(s, default_style) for s in specs]
     by_id = {b.id: b for b in bs}
     if len(by_id) < len(bs):
@@ -151,14 +156,53 @@ def construct(bp: dict, name: str, minecraft_version: str = "26.3") -> tuple[Str
         side = b and b.wall_side(0, int(o["x"]), int(o["z"]))
         if side:
             ox, oz = DIRS[side]
-            xs.append(int(o["x"]) + ox * (PATH + 1))
-            zs.append(int(o["z"]) + oz * (PATH + 1))
+            xs.append(int(o["x"]) + ox * (int(o.get("path", PATH)) + 1))
+            zs.append(int(o["z"]) + oz * (int(o.get("path", PATH)) + 1))
     for f in yard_specs:
         x1, z1, x2, z2 = (int(v) for v in f["box"])
         xs += [x1 - 1, x2 + 1]
         zs += [z1 - 1, z2 + 1]
-    sx, sz = -min(xs), -min(zs)
-    size = (max(xs) + sx + 1, max(b.top_y for b in bs) + 5, max(zs) + sz + 1)
+    for x, z, _ in ground:
+        xs.append(x)
+        zs.append(z)
+    for o in objects:
+        r = int(-(-float(o.get("r", 1)) // 1))
+        xs += [int(o["x"]) - r, int(o["x"]) + r]
+        zs += [int(o["z"]) - r, int(o["z"]) + r]
+    tops = [b.top_y + 5 for b in bs] + [1 if ground else 0] + \
+           [len(street.lamp_shaft) + 5 if o.get("type") == "lamp" else 4 for o in objects]
+    site = bp.get("site") or {}
+    if site.get("box"):                     # a fixed site (a house's plot, a street piece): exactly that
+        x1, z1, x2, z2 = (int(v) for v in site["box"])
+        # what is actually built (walls with their eaves, chimneys, door paths, yard, ground), not the margins
+        hx, hz = [], []
+        for b in bs:
+            for bx1, bz1, bx2, bz2 in b.boxes:
+                hx += [bx1 - 1, bx2 + 1]
+                hz += [bz1 - 1, bz2 + 1]
+            if b.chimney:
+                hx += [int(b.chimney["x"]) - 1, int(b.chimney["x"]) + 1]
+                hz += [int(b.chimney["z"]) - 1, int(b.chimney["z"]) + 1]
+        for o in doors:
+            b = by_id.get(o.get("building"))
+            side = b and b.wall_side(0, int(o["x"]), int(o["z"]))
+            if side:
+                ox, oz = DIRS[side]
+                hx.append(int(o["x"]) + ox * int(o.get("path", PATH)))
+                hz.append(int(o["z"]) + oz * int(o.get("path", PATH)))
+        for f in yard_specs:
+            hx += [int(f["box"][0]), int(f["box"][-2])]
+            hz += [int(f["box"][1]), int(f["box"][-1])]
+        hx += [x for x, _, _ in ground]
+        hz += [z for _, z, _ in ground]
+        if hx and (min(hx) < x1 or min(hz) < z1 or max(hx) > x2 or max(hz) > z2):
+            notes.append("some of it reaches past the site's edges and is cut off there")
+        sx, sz = -x1, -z1
+        # the footprint is fixed (pieces join by it); the height grows to fit what was added on it
+        size = (x2 - x1 + 1, max(int(site.get("height") or 0), max(tops)), z2 - z1 + 1)
+    else:
+        sx, sz = -min(xs), -min(zs)
+        size = (max(xs) + sx + 1, max(tops), max(zs) + sz + 1)
     s = Structure(size, DATA_VERSIONS[minecraft_version])
     c = Canvas(s, int(bp.get("seed", 0)))
 
@@ -167,6 +211,17 @@ def construct(bp: dict, name: str, minecraft_version: str = "26.3") -> tuple[Str
 
     def shifted(box):
         return box[0] + sx, box[1] + sz, box[2] + sx, box[3] + sz
+
+    # the ground of streets and squares: each cell's role is a block of the street style
+    fallback = {"channel_light": "channel", "inlay": "paving", "ring": "centre", "centre_light": "centre"}
+    for x, z, role in ground:
+        block = getattr(street, role, None) if role in STREET_ROLES else None
+        if block is None and role in fallback:
+            block = getattr(street, fallback[role])
+        if block is None:
+            notes.append(f"ground: unknown role {role!r} at {x}, {z} left out")
+            continue
+        c.put(*_xyz(at(x, z), 0), block)
 
     # the yard first, so the paths to the doors are laid over it
     features = []
@@ -255,7 +310,8 @@ def construct(bp: dict, name: str, minecraft_version: str = "26.3") -> tuple[Str
                     width = 1
             ax, az = at(x, z)
             if kind == "door":
-                parts.door(c, ax, y + 1, az, side, b.style, path=PATH if i == 0 else 0, width=width)
+                path = int(o.get("path", PATH)) if i == 0 else 0
+                parts.door(c, ax, y + 1, az, side, b.style, path=path, width=width)
                 door_info.append({"mass": b.id, "side": side, "x": ax, "y": y + 1, "z": az, "width": width})
             elif kind == "window":
                 height = 1 if int(o.get("height", 2)) <= 1 else 2
@@ -304,8 +360,18 @@ def construct(bp: dict, name: str, minecraft_version: str = "26.3") -> tuple[Str
             parts.chimney(c, cx, cz, ch["side"], 0, STOREY_HEIGHT, b.top_y + 1, b.style)
             chimneys.append({"mass": b.id, "side": ch["side"], "x": cx, "z": cz, "top_y": b.top_y + 1})
 
+    # street furniture
+    for o in objects:
+        ox, oz = at(o["x"], o["z"])
+        if o.get("type") == "lamp":
+            streets.lamp(c, ox, oz, street)
+        elif o.get("type") == "planter":
+            streets.planter(c, ox, oz, max(2.0, min(5.0, float(o.get("r", 2.6)))), street)
+        else:
+            notes.append(f"unknown object {o.get('type')!r} left out")
+
     summary = {
-        "name": name, "size": size, "style": bs[0].style.name,
+        "name": name, "size": size, "style": bs[0].style.name if bs else street.name,
         "masses": [{
             "id": b.id, "attached_to": b.attached_to, "side": b.side, "style": b.style.name,
             "walls": dict(zip(("x1", "z1", "x2", "z2"), shifted(b.box))), "storeys": b.storeys,

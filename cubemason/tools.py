@@ -30,6 +30,14 @@ RoomName = Literal[tuple(ROOMS)]  # type: ignore[valid-type]
 PresetName = Literal[tuple(PRESETS)]  # type: ignore[valid-type]
 
 
+def refresh_types() -> None:
+    """Rebuild the style choices from the registries, after a plugin added styles. Annotations here are
+    strings, resolved when a schema is made, so the tools offer the new names from then on."""
+    global StyleName, StreetStyleName
+    StyleName = Literal[tuple(STYLES)]  # type: ignore[valid-type]
+    StreetStyleName = Literal[tuple(STREET_STYLES)]  # type: ignore[valid-type]
+
+
 def _canvas(name: str, seed: int) -> Canvas:
     s = base.get(name)
     s.snapshot()
@@ -73,6 +81,7 @@ def house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, style: St
         raise ValueError("Give both plot_width and plot_depth, or neither.")
     s, info = build_house(name, width, depth, storeys, style, ridge, jetty, chimney, seed, minecraft_version,
                           plot, anchor)
+    BLUEPRINTS[name] = info.pop("blueprint")
     if name in base.STRUCTURES:
         info["notes"].append(f"replaced the previous structure '{name}' (not undoable)")
     base.STRUCTURES[name] = s
@@ -241,6 +250,7 @@ def furnish(name: str, x1: int, z1: int, x2: int, z2: int, floor_y: int,
 # ------------------------------------------------------------------ streets and street furniture
 def _new_piece(name: str, built) -> str:
     s, info = built
+    BLUEPRINTS[name] = info.pop("blueprint")
     info["name"] = name
     info["blocks"] = len(s.blocks)
     info["notes"] = [f"replaced the previous structure '{name}' (not undoable)"] if name in base.STRUCTURES else []

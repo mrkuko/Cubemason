@@ -66,8 +66,10 @@ cubemason-studio                                # http://127.0.0.1:8790   (--por
   style, walls, roof, door, chimney, rooms per storey, what it is attached to) and per yard feature (field,
   pen, well, ...). Start from a preset, or press *From open* to load the plan of the open building, also
   one the AI made, and change it by hand. *Plan as JSON* copies the plan or takes one pasted in.
-- **Blueprint mode** (a switch in the header, off by default): prompt or plan → **blueprint** → you approve →
-  3D. A plan is laid out as a blueprint, drawn floor by floor in blue and white: the site (footprints, roofs,
+- **Blueprint mode** (a switch in the header and beside the Build button, off by default): prompt or plan →
+  **blueprint** → you approve → 3D, for every kind: plans, houses (with their plot) and street pieces. Street
+  pieces show their ground by role (kerb, channel, lights, paving, inlay, ring, centre): paint it by clicking
+  or dragging, and move, add or delete lamps and planters. A plan is laid out as a blueprint, drawn floor by floor in blue and white: the site (footprints, roofs,
   yard, paths) and every floor (walls, windows, doors with their swing, partitions, rooms with their sizes,
   furniture, ladders). Drag buildings (and their edges, to resize), yard features, windows and doors along the
   walls, partitions, room labels and furniture; add anything from *+ Add*; *R* turns a piece, *Del* removes
@@ -250,6 +252,46 @@ A project can add styles without changing Cubemason: write them in a JSON file a
 [cubemason/styles.py](cubemason/styles.py) (`Style`, `StreetStyle`); a field set to `null` is left out
 (e.g. `"channel_light": null` for no lights in the ground).
 
+## Plugins
+
+Styles change the blocks. When a project needs buildings of its own (a culture's houses, a faction's
+towers), it adds them as a **plugin**: a Python module or package that lives in the project, not in
+Cubemason. A plugin can add:
+
+- **tools** for the AI, offered by the MCP server and in Studio next to Cubemason's own;
+- **kinds** for Studio's Build panel, with a form made from the fields the plugin declares;
+- **styles**, from a JSON file next to the plugin;
+- **instructions**: what the AI is told about the project's buildings.
+
+```python
+# my_project/cubemason_plugin/__init__.py
+from mcstructure_mcp.structure import DATA_VERSIONS, Structure
+from cubemason.core import Canvas
+from cubemason.plugins import piece
+
+
+def obelisk(name: str = "obelisk", height: int = 6, seed: int = 0) -> str:
+    """A stone obelisk as a new structure: a 3x3 base and a shaft `height` tall."""   # the AI reads this
+    s = Structure((3, height + 1, 3), DATA_VERSIONS["26.3"])
+    c = Canvas(s, seed)
+    c.fill(0, 0, 0, 2, 0, 2, "stone_bricks")
+    c.fill(1, 1, 1, 1, height, 1, "polished_andesite")
+    return piece(name, s, {"height": height})       # makes it the open structure `name`, returns JSON
+
+
+def register(cm):
+    cm.styles("my_styles.json")                     # relative to the plugin's folder
+    cm.tool(obelisk)
+    cm.kind("obelisk", obelisk, {"height": (int, 6, None, "shaft height"), "seed": int}, group="My project")
+    cm.instructions("For an obelisk use `obelisk`.")
+```
+
+Cubemason loads plugins from the `CUBEMASON_PLUGINS` environment variable (paths to a package folder or a
+`.py` file, or module names; several separated like `PATH`) and from installed packages that declare an
+entry point in the group `cubemason.plugins`. From a script: `cubemason.plugins.load_plugins([path])`. A
+kind's fields are `name: type` or `name: (type, default, choices, help)`. A plugin that fails to load stops
+the start with an error naming it.
+
 ## Project layout
 
 | Path | Contents |
@@ -267,6 +309,7 @@ A project can add styles without changing Cubemason: write them in a JSON file a
 | `cubemason/geometry.py` | Hexagons, circles, lines, and each cell's distance from an area's edge |
 | `cubemason/streets.py` | Streets, junctions, dead ends, lamps and planters |
 | `cubemason/tools.py` | The parts exposed as tools |
+| `cubemason/plugins.py` | Loading project plugins: their tools, Build panel kinds, styles and instructions |
 | `cubemason/server.py` | MCP server: base tools plus parts |
 | `cubemason/studio/app.py` | Cubemason Studio: web server, Build panel, save / open |
 | `cubemason/studio/agent.py` | The AI's instructions and tools in Studio |

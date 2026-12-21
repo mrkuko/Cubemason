@@ -2,10 +2,13 @@
 where everything went, so more can be added by hand afterwards."""
 from __future__ import annotations
 
+import random
+
 from mcstructure_mcp.structure import DATA_VERSIONS, Structure
 
-from . import parts
-from .core import DIRS, Canvas, place_on_plot, wall_cells
+from .core import DIRS, bay_posts, place_on_plot, wall_cells
+from .furniture import cells as piece_cells
+from .rooms import arrange
 from .styles import Style, get_style
 
 STOREY_HEIGHT = 4          # 3 blocks of room + the beam/floor layer
@@ -74,13 +77,33 @@ def build_house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, sty
     across = (depth if axis == "x" else width) + 2 * jet + 2 * over
     plate = storeys * STOREY_HEIGHT
     ridge_y = plate + (across - 1) // 2
-    size = (px, ridge_y + 5, pz)
-    s = Structure(size, DATA_VERSIONS[minecraft_version])
-    c = Canvas(s, seed)
+    bp, summary = _house_blueprint(name, st, storeys, axis, jet, chimney, seed, (x1, z1, x2, z2), (px, pz),
+                                   ridge_y, notes)
+    summary.update(plot=[px, pz], anchor=anchor)
+    from .construct import construct
+    s, info = construct(bp, name, minecraft_version)
+    summary["notes"] = info["notes"]
+    summary["furniture"] = {i: [t for names in rooms.values() for t in names]
+                            for i, rooms in info["furniture"].get("house", {}).items()}
+    summary["blocks"] = len(s.blocks)
+    summary["blueprint"] = bp
+    return s, summary
 
-    # foundation and storeys
-    parts.foundation(c, x1, z1, x2, z2, 0, st)
-    boxes, infos = [], []
+
+def house_blueprint(width: int = 9, depth: int = 7, storeys: int = 2, style: str | Style = "spruce",
+                    ridge: str = "auto", jetty: bool = True, chimney: str = "auto", seed: int = 0,
+                    plot: tuple[int, int] | None = None, anchor: str = "front") -> dict:
+    """The blueprint of the house build_house would build with these options (nothing is built)."""
+    return build_house("house", width, depth, storeys, style, ridge, jetty, chimney, seed, "26.3", plot,
+                       anchor)[1]["blueprint"]
+
+
+def _house_blueprint(name, st, storeys, axis, jet, chimney, seed, walls, plot, ridge_y, notes):
+    """A house's decisions as a blueprint: walls box, jetty, roof, chimney, door, windows, ladder, rooms
+    and furniture. Coordinates are the structure's; the site is the whole plot."""
+    x1, z1, x2, z2 = walls
+    px, pz = plot
+    boxes = []
     for i in range(storeys):
         bx1, bz1, bx2, bz2 = x1, z1, x2, z2
         if i > 0 and jet:
@@ -88,24 +111,12 @@ def build_house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, sty
                 bz1, bz2 = z1 - jet, z2 + jet
             else:
                 bx1, bx2 = x1 - jet, x2 + jet
-        kind = st.ground_walls if i == 0 else st.upper_walls
-        info = parts.storey(c, bx1, bz1, bx2, bz2, i * STOREY_HEIGHT, STOREY_HEIGHT, st, kind=kind,
-                            own_floor=i > 0)
         boxes.append((bx1, bz1, bx2, bz2))
-        infos.append(dict(info, kind=kind))
-    # brackets under the overhang
-    if jet:
-        long_sides = ("north", "south") if axis == "x" else ("west", "east")
-        for side in long_sides:
-            cells = wall_cells(x1, z1, x2, z2, side)
-            parts.corbels(c, cells[::2] if len(cells) % 2 else cells[::3], side, STOREY_HEIGHT - 1, st)
-
-    # roof over the top storey
-    tx1, tz1, tx2, tz2 = boxes[-1]
-    r = parts.roof(c, tx1, tz1, tx2, tz2, plate, axis, st)
+    kinds = [st.ground_walls if i == 0 else st.upper_walls for i in range(storeys)]
+    floors = [{"index": i, "openings": [], "partitions": [], "rooms": [], "furniture": []} for i in range(storeys)]
 
     # chimney on a gable end, outside
-    chim_side = None
+    chim_side, chim = None, None
     if chimney != "none":
         side = chimney if chimney != "auto" else ("east" if axis == "x" else "north")
         if side in ("east", "west") and axis == "z" or side in ("north", "south") and axis == "x":
@@ -113,24 +124,23 @@ def build_house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, sty
         cells = wall_cells(x1, z1, x2, z2, side)
         mid = cells[len(cells) // 2]
         dx, dz = DIRS[side]
-        top = r["ridge_y"] + 2
-        parts.chimney(c, mid[0] + dx, mid[1] + dz, side, 0, STOREY_HEIGHT, top, st)
-        chim_side = side
+        chim, chim_side = {"side": side, "x": mid[0] + dx, "z": mid[1] + dz}, side
 
-    # door in the middle of the south side (+z), path to the front edge
+    # door in the middle of the south side (+z), its path to the plot's edge
     door_cells = wall_cells(x1, z1, x2, z2, "south")
     door_x, door_z = door_cells[len(door_cells) // 2]
-    parts.door(c, door_x, 1, door_z, "south", st, path=pz - 1 - door_z)      # path to the plot's edge
+    floors[0]["openings"].append({"kind": "door", "building": "house", "x": door_x, "z": door_z, "side": "south",
+                                  "width": 1, "path": pz - 1 - door_z})
     door_avoid = {(door_x + k, door_z) for k in range(-2, 3)}
 
-    # windows: every wall of every storey
+    # windows: every wall of every storey, between the posts of a timber frame
     windows = []
-    for i, (bx1, bz1, bx2, bz2) in enumerate(boxes):
-        timber = infos[i]["kind"] == "timber"
-        tall = infos[i]["kind"] != "stone"
+    for i, box in enumerate(boxes):
+        kind = kinds[i]
         y = i * STOREY_HEIGHT + 2
         for side in ("north", "east", "south", "west"):
-            cells = wall_cells(bx1, bz1, bx2, bz2, side)
+            cells = wall_cells(*box, side)
+            posts = [cells[k] for k in (bay_posts(len(cells), 4) if kind == "timber" else [0, len(cells) - 1])]
             avoid = set()
             if i == 0 and side == "south":
                 avoid |= door_avoid
@@ -139,32 +149,46 @@ def build_house(name: str, width: int = 9, depth: int = 7, storeys: int = 2, sty
                 mid = len(cells) // 2
                 reach = 2 if i == 0 else 1
                 avoid |= {cells[j] for j in range(max(0, mid - reach), min(len(cells), mid + reach + 1))}
-            for (wx, wz), w in _windows_on(cells, infos[i]["posts"][side], avoid, timber):
-                parts.window(c, wx, y, wz, side, st, width=w, height=2 if tall else 1)
+            for (wx, wz), w in _windows_on(cells, posts, avoid, kind == "timber"):
+                floors[i]["openings"].append({"kind": "window", "building": "house", "x": wx, "z": wz,
+                                              "side": side, "width": w, "height": 1 if kind == "stone" else 2})
                 windows.append({"storey": i, "side": side, "x": wx, "y": y, "z": wz, "width": w})
 
-    # a ladder up through each upper floor, in the north-west corner inside
+    # a ladder up through each upper floor in the north-west corner; living room below, bedrooms above
+    # (a cottage gets both in one room)
     lx, lz = x1 + 1, z1 + 1
-    for i in range(1, storeys):
-        parts.ladder(c, lx, lz, "south", i * STOREY_HEIGHT - 3, i * STOREY_HEIGHT)
-
-    # furniture: living room downstairs, bedrooms upstairs (a cottage gets both in one room)
     clear = {(lx, lz), (lx, lz + 1), (lx + 1, lz)} if storeys > 1 else set()
     clear |= {(door_x, door_z - 1), (door_x, door_z - 2)}
-    furniture = {}
+    rng = random.Random(seed)
     for i, (bx1, bz1, bx2, bz2) in enumerate(boxes):
         inside = (bx1 + 1, bz1 + 1, bx2 - 1, bz2 - 1)
-        rooms = ["bedroom", "living"] if storeys == 1 else ["living"] if i == 0 else ["bedroom"]
-        furniture[i] = []
-        for room in rooms:
-            furniture[i] += parts.furnish(c, *inside, i * STOREY_HEIGHT, st, room, keep_clear=clear)
+        kinds_here = ["bedroom", "living"] if storeys == 1 else ["living"] if i == 0 else ["bedroom"]
+        taken: set = {(lx, lz)} if storeys > 1 else set()
+        floors[i]["rooms"].append({"building": "house", "type": kinds_here[-1], "x": (inside[0] + inside[2]) // 2,
+                                   "z": (inside[1] + inside[3]) // 2})
+        for k, room in enumerate(kinds_here):
+            pieces = arrange(inside, room, rng, taken, clear)
+            if k < len(kinds_here) - 1:
+                pieces = [p for p in pieces if p["type"] != "lamp"]     # one lamp per room
+            for p in pieces:
+                taken |= set(piece_cells(p))
+                floors[i]["furniture"].append({"building": "house", **p})
 
+    plate = storeys * STOREY_HEIGHT
+    bp = {
+        "version": 1, "kind": "house", "style": st.name, "seed": seed, "notes": notes,
+        "site": {"box": [0, 0, px - 1, pz - 1], "height": ridge_y + 5},
+        "buildings": [{"id": "house", "style": st.name, "box": [x1, z1, x2, z2], "storeys": storeys,
+                       "walls": kinds, "jetty": (["north", "south"] if axis == "x" else ["west", "east"]) if jet else [],
+                       "roof": {"shape": "gable", "ridge": axis}, "chimney": chim,
+                       "ladder": {"x": lx, "z": lz, "facing": "south"} if storeys > 1 else None}],
+        "floors": floors, "yard": [],
+    }
     summary = {
-        "name": name, "size": size, "plot": [px, pz], "anchor": anchor, "style": st.name, "storeys": storeys,
+        "name": name, "size": (px, ridge_y + 5, pz), "style": st.name, "storeys": storeys,
         "walls": {"x1": x1, "z1": z1, "x2": x2, "z2": z2},
         "floors_y": [i * STOREY_HEIGHT for i in range(storeys)], "roof_plate_y": plate,
-        "ridge_axis": axis, "ridge_y": r["ridge_y"], "door": {"x": door_x, "y": 1, "z": door_z},
-        "windows": windows, "chimney": chim_side, "furniture": furniture, "notes": notes,
-        "blocks": len(s.blocks),
+        "ridge_axis": axis, "ridge_y": ridge_y, "door": {"x": door_x, "y": 1, "z": door_z},
+        "windows": windows, "chimney": chim_side,
     }
-    return s, summary
+    return bp, summary

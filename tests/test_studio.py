@@ -213,3 +213,19 @@ def test_a_proposal_reaches_the_page(studio):
     state = json.loads(get(url + "/api/state")[1])
     p = json.loads(get(url + "/api/proposal")[1])
     assert state["proposal"] == p["id"] and p["name"] == "idea" and p["blueprint"]["buildings"]
+
+
+@pytest.mark.parametrize("kind,form", [
+    ("house", {"width": 9, "depth": 7, "storeys": 2, "style": "oak", "plot_width": 29, "plot_depth": 31}),
+    ("street", {"length": 11, "width": 5, "style": "cobble"}),
+    ("junction", {"exits": "esw", "radius": 7}),
+    ("street_end", {"feature": "lamp"}),
+    ("lamp", {}), ("planter", {"radius": 3}),
+])
+def test_every_kind_in_blueprint_mode(studio, kind, form):
+    url, _ = studio
+    bp = post(url + "/api/layout", dict(form, kind=kind))["blueprint"]
+    assert bp["kind"] == kind and bp["site"]["box"]
+    r = post(url + "/api/construct", {"name": "bp_" + kind, "blueprint": bp})
+    assert r["ok"] and r["info"]["blocks"] > 0 and r["info"]["notes"] == []
+    assert json.loads(get(url + "/api/blueprint")[1])["blueprint"]["kind"] == kind

@@ -215,10 +215,12 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
         <div class="seg">
           <button data-k="street">Street</button><button data-k="junction">Junction</button><button data-k="street_end">Dead end</button><button data-k="lamp">Lamp</button><button data-k="planter">Planter</button>
         </div>
+        <div id="pluginKinds" class="kinds"></div>
       </div>
       <label>Name
         <input id="bName" value="house" spellcheck="false">
       </label>
+      <div class="fields" data-for="" id="pluginFields"></div>
       <div class="fields" data-for="street">
         <div class="grid2">
           <label>Length (z, 3-32)
@@ -588,18 +590,58 @@ document.querySelectorAll("#bStoreys button").forEach(b => b.onclick = () => {
 let kind = "house";
 const DEFAULT_NAMES = { house: "house", building: "building", street: "street", junction: "junction", street_end: "street_end",
   lamp: "lamp", planter: "planter" };
-document.querySelectorAll(".kinds .seg button").forEach(b => b.onclick = () => {
+function selectKind(b) {
   const old = kind;
   kind = b.dataset.k;
   document.querySelectorAll(".kinds .seg button").forEach(x => x.classList.toggle("on", x === b));
+  if (PLUGIN_KINDS[kind]) pluginForm(PLUGIN_KINDS[kind]);
   document.querySelectorAll(".fields").forEach(f => f.classList.toggle("on", f.dataset.for.split(" ").includes(kind)));
   if (!$("bName").value || $("bName").value === DEFAULT_NAMES[old]) $("bName").value = DEFAULT_NAMES[kind];
   $("buildMsg").textContent = "";
-});
+}
+document.querySelectorAll(".kinds .seg button").forEach(b => b.onclick = () => selectKind(b));
 document.querySelectorAll("#sExits button").forEach(b => b.onclick = () => b.classList.toggle("on"));
+
+// ---------------------------------------------------------------- kinds from project plugins
+// A plugin declares its kinds and their fields (GET /api/plugins); the form is made from that.
+const PLUGIN_KINDS = {};
+async function loadPluginKinds() {
+  let r;
+  try { r = await api("/api/plugins"); } catch (e) { return; }
+  const groups = {};
+  for (const k of r.kinds) (groups[k.group] = groups[k.group] || []).push(k);
+  $("pluginKinds").innerHTML = Object.entries(groups).map(([g, ks]) =>
+    `<div class="group">${esc(g)}</div><div class="seg">${ks.map(k =>
+      `<button data-k="${esc(k.kind)}" title="${esc(k.plugin)} plugin">${esc(k.label)}</button>`).join("")}</div>`).join("");
+  for (const k of r.kinds) { PLUGIN_KINDS[k.kind] = k; DEFAULT_NAMES[k.kind] = k.kind; }
+  $("pluginKinds").querySelectorAll("button").forEach(b => b.onclick = () => selectKind(b));
+}
+function pluginForm(k) {
+  const box = $("pluginFields");
+  box.dataset.for = k.kind;
+  box.innerHTML = k.fields.filter(f => f.name !== "seed").map(f => {
+    const id = "pf_" + f.name, label = esc(f.name.replaceAll("_", " ")), tip = f.help ? ` title="${esc(f.help)}"` : "";
+    let input;
+    if (f.choices) input = `<select id="${id}">${f.choices.map(c =>
+      `<option${String(c) === String(f.default) ? " selected" : ""}>${esc(String(c))}</option>`).join("")}</select>`;
+    else if (f.type === "bool") input = `<input id="${id}" type="checkbox"${f.default ? " checked" : ""}>`;
+    else input = `<input id="${id}" ${f.type === "str" ? 'spellcheck="false"' : `type="number"${f.type === "float" ? ' step="any"' : ""}`} value="${esc(String(f.default ?? ""))}">`;
+    return `<label${tip}>${label}${f.help ? ` <small>${esc(f.help)}</small>` : ""}${input}</label>`;
+  }).join("");
+}
+function pluginBody(k, body) {
+  for (const f of k.fields) {
+    if (f.name === "seed") continue;
+    const el = $("pf_" + f.name);
+    if (!el || (el.value === "" && f.type !== "bool")) continue;
+    body[f.name] = f.type === "bool" ? el.checked : f.type === "int" || f.type === "float" ? +el.value : el.value;
+  }
+  return body;
+}
 
 function buildBody() {
   const body = { kind, name: $("bName").value, seed: +$("bSeed").value };
+  if (PLUGIN_KINDS[kind]) return pluginBody(PLUGIN_KINDS[kind], body);
   if (kind === "house") Object.assign(body, {
     width: +$("bWidth").value, depth: +$("bDepth").value, storeys, style,
     ridge: $("bRidge").value, chimney: $("bChimney").value, jetty: $("bJetty").checked,
@@ -631,7 +673,7 @@ async function buildHouse() {
   finally { $("buildBtn").disabled = $("variantBtn").disabled = running; }
 }
 // in blueprint mode a plan is laid out as a blueprint first; everything else is built straight away
-function buildOrLayOut() { return $("bpMode").checked && kind === "building" ? layoutPlan() : buildHouse(); }
+function buildOrLayOut() { return $("bpMode").checked ? layoutPlan() : buildHouse(); }
 $("buildBtn").onclick = buildOrLayOut;
 $("variantBtn").onclick = () => { $("bSeed").value = Math.floor(Math.random() * 10000); buildOrLayOut(); };
 
@@ -859,6 +901,48 @@ let BP = null, bpView = "3d", bpFloor = "site", bpSel = null, bpTool = "", bpUnd
 let bpVB = null, bpDirty = false, lastProposal = null, proposalName = "";
 
 function bpModeOn() { return $("bpMode").checked; }
+function floorsCount() { return BP && BP.buildings.length ? Math.max(...BP.buildings.map(b => b.storeys)) : 0; }
+const ROLES = { border: "kerb", channel: "channel", channel_light: "channel light", paving: "paving", inlay: "inlay",
+  ring: "ring", centre: "centre", centre_light: "centre light", lamp_foot: "lamp foot" };
+let bpPaint = false;
+function paintCell(x, z, role) {
+  BP.ground = BP.ground.filter(g => g[0] !== x || g[1] !== z);
+  if (role !== "erase") BP.ground.push([x, z, role]);
+}
+function groundSvg() {
+  return BP.ground.map(([x, z, r]) => {
+    const cell = (fill, op) => rect(x, z, 1, 1, `fill="${fill}" fill-opacity="${op}"`);
+    const dot = (col, rr) => `<circle cx="${x + .5}" cy="${z + .5}" r="${rr}" fill="${col}"/>`;
+    if (r === "border") return cell(INK, .85);
+    if (r === "channel") return cell("#2a5ea8", 1);
+    if (r === "channel_light") return cell("#2a5ea8", 1) + dot(HOT, .22);
+    if (r === "paving") return rect(x, z, 1, 1, `fill="${INK}" fill-opacity=".1" stroke="${INK}" stroke-opacity=".25" stroke-width=".02"`);
+    if (r === "inlay") return cell(INK, .5);
+    if (r === "ring") return cell(INK, .3) + `<circle cx="${x + .5}" cy="${z + .5}" r=".3" fill="none" stroke="${INK}" stroke-width=".05"/>`;
+    if (r === "centre") return cell(INK, .2);
+    if (r === "centre_light") return cell(INK, .2) + dot(HOT, .3);
+    if (r === "lamp_foot") return cell(INK, .5);
+    return cell("#ff6b6b", .6);
+  }).join("");
+}
+function objectsSvg() {
+  return BP.objects.map((o, i) => {
+    const c = hl("object", i), x = o.x + .5, z = o.z + .5;
+    const g = o.type === "lamp"
+      ? `<circle cx="${x}" cy="${z}" r=".38" fill="${PAPER}" stroke="${c}" stroke-width=".08"/><line x1="${x - 1.2}" y1="${z}" x2="${x + 1.2}" y2="${z}" stroke="${c}" stroke-width=".06"/>` +
+        `<circle cx="${x - 1}" cy="${z}" r=".18" fill="${HOT}"/><circle cx="${x + 1}" cy="${z}" r=".18" fill="${HOT}"/>`
+      : `<circle cx="${x}" cy="${z}" r="${o.r || 2.6}" fill="#1c4b8f" fill-opacity=".7" stroke="${c}" stroke-width=".1" stroke-dasharray=".3 .15"/>` +
+        `<circle cx="${x}" cy="${z}" r=".45" fill="none" stroke="${c}" stroke-width=".06"/>`;
+    return `<g ${selAttr("object", i)}><title>${esc(o.type)}</title>${g}${txt(x, z + .95, o.type, .32)}</g>`;
+  }).join("");
+}
+function legendSvg(vx, vz, vh) {
+  const used = [...new Set(BP.ground.map(g => g[2]))].filter(r => ROLES[r]);
+  if (!used.length) return "";
+  return used.map((r, k) => `<g transform="translate(${vx + 1.5} ${vz + vh - 1.6 - (used.length - 1 - k) * 0.9})">` +
+    rect(0, -.35, .7, .7, `fill="${r === "border" ? INK : "#2a5ea8"}" fill-opacity="${r === "paving" ? .2 : 1}" stroke="${INK}" stroke-width=".03"`) +
+    `<text x="1" y="0" font-size=".38" fill="${INK}" dominant-baseline="central" font-family="Consolas, monospace">${T(ROLES[r])}</text></g>`).join("");
+}
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
 function snap() { bpUndoStack.push(JSON.stringify(BP)); if (bpUndoStack.length > 60) bpUndoStack.shift(); bpDirty = true; }
 function bpNote(text, err) { $("bpMsg").textContent = text || ""; $("bpMsg").style.color = err ? "#ffb0a8" : HOT; }
@@ -954,7 +1038,12 @@ function handles(kind, i, box) {
 }
 
 function drawSite() {
-  let s = "";
+  let s = groundSvg();
+  if (BP.site && BP.site.box) {
+    const [x1, z1, x2, z2] = BP.site.box;
+    s += rect(x1, z1, x2 - x1 + 1, z2 - z1 + 1, `fill="none" stroke="${DIMINK}" stroke-width=".07" stroke-dasharray=".6 .25"`) +
+      txt(x1 + .3, z1 - .5, `site ${x2 - x1 + 1} × ${z2 - z1 + 1}`, .34, `fill="${DIMINK}" text-anchor="start"`);
+  }
   BP.yard.forEach((f, i) => {
     const [x1, z1, x2, z2] = f.type === "well" ? [f.box[0], f.box[1], f.box[0] + 2, f.box[1] + 2] : f.box;
     const w = x2 - x1 + 1, d = z2 - z1 + 1, c = hl("yard", i);
@@ -993,7 +1082,7 @@ function drawSite() {
     const [dx, dz] = DIR[side];
     s += `<line x1="${o.x + .5 + dx * .8}" y1="${o.z + .5 + dz * .8}" x2="${o.x + .5 + dx * 5}" y2="${o.z + .5 + dz * 5}" stroke="${INK}" stroke-width=".12" stroke-dasharray=".12 .2"/>`;
   }
-  return s;
+  return s + objectsSvg();
 }
 
 function openingSvg(o, b, i, k) {
@@ -1093,7 +1182,13 @@ function drawFloor(i) {
 function bounds() {
   let xs = [], zs = [];
   for (const b of BP.buildings) for (let i = 0; i < b.storeys; i++) { const x = boxOf(b, i); xs.push(x[0], x[2]); zs.push(x[1], x[3]); }
-  for (const f of BP.yard) { xs.push(f.box[0], f.box[2] ?? f.box[0] + 2); zs.push(f.box[1], f.box[3] ?? f.box[1] + 2); }
+  if (bpFloor === "site" || !xs.length) {      // a floor plan frames its buildings; the site plan everything
+    for (const f of BP.yard) { xs.push(f.box[0], f.box[2] ?? f.box[0] + 2); zs.push(f.box[1], f.box[3] ?? f.box[1] + 2); }
+    if (BP.site && BP.site.box) { xs.push(BP.site.box[0], BP.site.box[2]); zs.push(BP.site.box[1], BP.site.box[3]); }
+    for (const g of BP.ground) { xs.push(g[0]); zs.push(g[1]); }
+    for (const o of BP.objects) { xs.push(o.x - 3, o.x + 3); zs.push(o.z - 3, o.z + 3); }
+  }
+  if (!xs.length) { xs = [0, 8]; zs = [0, 8]; }
   const x1 = Math.min(...xs) - 6, z1 = Math.min(...zs) - 6, x2 = Math.max(...xs) + 7, z2 = Math.max(...zs) + 8;
   return [x1, z1, x2 - x1, z2 - z1];
 }
@@ -1105,9 +1200,10 @@ function drawBlueprint() {
     renderTabs(); renderInspector(); return;
   }
   if (!bpDrag || !bpVB) bpVB = bounds();
-  const [vx, vz, vw, vh] = bpVB, floors = Math.max(...BP.buildings.map(b => b.storeys));
-  if (bpFloor !== "site" && bpFloor >= floors) bpFloor = floors - 1;
-  const title = bpFloor === "site" ? "site plan" : `floor ${bpFloor + 1} of ${floors}`;
+  const [vx, vz, vw, vh] = bpVB, floors = floorsCount();
+  if (bpFloor !== "site" && bpFloor >= floors) bpFloor = floors ? floors - 1 : "site";
+  const what = (BP.kind || "building").replaceAll("_", " ");
+  const title = bpFloor === "site" ? `${what} · site plan` : `${what} · floor ${bpFloor + 1} of ${floors}`;
   const tb = [vx + vw - 12.5, vz + vh - 4.2];
   svg.setAttribute("viewBox", `${vx} ${vz} ${vw} ${vh}`);
   svg.innerHTML = `<defs>
@@ -1119,12 +1215,13 @@ function drawBlueprint() {
     <rect x="${Math.floor(vx / 5) * 5}" y="${Math.floor(vz / 5) * 5}" width="${vw + 10}" height="${vh + 10}" fill="url(#g5)"/>
     <rect x="${vx + .6}" y="${vz + .6}" width="${vw - 1.2}" height="${vh - 1.2}" fill="none" stroke="${INK}" stroke-width=".08"/>
     <g id="bpContent">${bpFloor === "site" ? drawSite() : drawFloor(bpFloor)}</g>
+    ${bpFloor === "site" ? legendSvg(vx, vz, vh) : ""}
     <g transform="translate(${vx + vw - 2.6} ${vz + 2.8})"><circle r="1.1" fill="none" stroke="${INK}" stroke-width=".05"/><path d="M0,-1.3 L.45,.5 L0,.2 L-.45,.5 Z" fill="${INK}"/>${txt(0, -1.9, "N", .55)}</g>
     <g>${rect(tb[0], tb[1], 11.9, 3.6, `fill="${PAPER}" stroke="${INK}" stroke-width=".07"`)}
       <line x1="${tb[0]}" y1="${tb[1] + 1.3}" x2="${tb[0] + 11.9}" y2="${tb[1] + 1.3}" stroke="${INK}" stroke-width=".04"/>
       <line x1="${tb[0]}" y1="${tb[1] + 2.5}" x2="${tb[0] + 11.9}" y2="${tb[1] + 2.5}" stroke="${INK}" stroke-width=".04"/>
       ${txt(tb[0] + 5.95, tb[1] + .65, $("bName").value || "untitled", .6, 'font-weight="bold"')}
-      ${txt(tb[0] + 5.95, tb[1] + 1.9, title + " · style " + (BP.style || ""), .38)}
+      ${txt(tb[0] + 5.95, tb[1] + 1.9, title + " · style " + (BP.street_style && !BP.buildings.length ? BP.street_style : BP.style || ""), .38)}
       ${txt(tb[0] + 5.95, tb[1] + 3.05, "cubemason studio · 1 square = 1 block", .3, `fill="${DIMINK}"`)}</g>`;
   if (!bpDrag) { renderTabs(); renderInspector(); bpNote(bpTool ? "" : (BP.notes || []).slice(0, 3).join(" · ")); }
 }
@@ -1132,7 +1229,7 @@ function drawBlueprint() {
 function renderTabs() {
   const el = $("bpTabs");
   if (!BP || bpView !== "bp") { el.style.display = "none"; return; }
-  const n = Math.max(...BP.buildings.map(b => b.storeys));
+  const n = floorsCount();
   el.style.display = "";
   el.innerHTML = [["site", "Site"], ...Array.from({ length: n }, (_, i) => [i, `Floor ${i + 1}`])]
     .map(([v, l]) => `<button data-f="${v}" class="${String(v) === String(bpFloor) ? "on" : ""}">${l}</button>`).join("");
@@ -1144,7 +1241,9 @@ function renderTabs() {
 // ---- adding things
 function fillAdd() {
   const groups = bpFloor === "site"
-    ? [["Site", [["building", "building (7 × 5)"]]], ["Yard", Object.keys(cat ? cat.features : {}).map(k => ["yard:" + k, k])]]
+    ? [["Site", [["building", "building (7 × 5)"]]], ["Yard", Object.keys(cat ? cat.features : {}).map(k => ["yard:" + k, k])],
+       ["Ground (click or drag to paint)", [...Object.entries(ROLES).map(([k, l]) => ["ground:" + k, l]), ["ground:erase", "erase ground"]]],
+       ["Street furniture", [["obj:lamp", "lamp"], ["obj:planter", "planter"]]]]
     : [["Walls", [["window", "window"], ["door", "door"], ["doorway", "doorway (open)"], ["part:z", "partition ↕ (north–south)"], ["part:x", "partition ↔ (east–west)"]]],
        ["Room type (click inside a room)", Object.keys(cat ? cat.rooms : {}).map(k => ["room:" + k, k])],
        ["Furniture", ["bed", "table", "chair", "counter", "cake_counter", "furnace", "oven", "smoker", "blast_furnace", "workbench",
@@ -1167,9 +1266,14 @@ function addAt(x, z) {
     snap();
     if (t === "building") {
       let n = BP.buildings.length + 1, id = "b" + n; while (bld(id)) id = "b" + ++n;
-      BP.buildings.push({ id, style: BP.style, box: [x, z, x + 6, z + 4], storeys: 1, walls: null, jetty: [],
+      BP.buildings.push({ id, style: BP.style || "spruce", box: [x, z, x + 6, z + 4], storeys: 1, walls: null, jetty: [],
         roof: { shape: (cat && cat.styles.find(s => s.name === BP.style) || {}).roof || "gable", ridge: "x" }, chimney: null, ladder: null });
       bpSel = { kind: "building", i: BP.buildings.length - 1 };
+    } else if (t.startsWith("ground:")) {
+      paintCell(x, z, t.slice(7)); bpPaint = true;
+    } else if (t.startsWith("obj:")) {
+      BP.objects.push({ type: t.slice(4), x, z, ...(t === "obj:planter" ? { r: 2.6 } : {}) });
+      bpSel = { kind: "object", i: BP.objects.length - 1 };
     } else if (t.startsWith("yard:")) {
       const type = t.slice(5), d = cat.features[type];
       BP.yard.push({ id: type + BP.yard.length, type, box: type === "well" ? [x, z, x + 2, z + 2] : [x, z, x + d.width - 1, z + d.depth - 1], ...(type === "field" ? { crop: "wheat" } : {}) });
@@ -1243,6 +1347,7 @@ function resizeBuilding(b, edge, d) {
 function applyMove(sel, dx, dz, cell) {
   const f = bpFloor === "site" ? null : floorOf(bpFloor);
   if (sel.kind === "building") return sel.edge ? resizeBuilding(BP.buildings[sel.i], sel.edge, sel.edge === "east" || sel.edge === "west" ? dx : dz) : moveBuilding(BP.buildings[sel.i], dx, dz);
+  if (sel.kind === "object") { const o = BP.objects[sel.i]; o.x += dx; o.z += dz; return; }
   if (sel.kind === "yard") {
     const y = BP.yard[sel.i], k = { west: 0, north: 1, east: 2, south: 3 }[sel.edge];
     if (sel.edge) { const box = [...y.box]; box[k] += k % 2 ? dz : dx; if (box[2] - box[0] >= 1 && box[3] - box[1] >= 0) y.box = box; }
@@ -1285,6 +1390,11 @@ $("bpSvg").addEventListener("pointerdown", e => {
   drawBlueprint();
 });
 window.addEventListener("pointermove", e => {
+  if (bpPaint && e.buttons & 1) {
+    const [x, z] = svgCell(e), role = bpTool.slice(7), had = BP.ground.find(g => g[0] === x && g[1] === z);
+    if (!had || had[2] !== role) { paintCell(x, z, role); drawBlueprint(); }
+    return;
+  }
   if (!bpDrag) return;
   const cell = svgCell(e), dx = cell[0] - bpDrag.last[0], dz = cell[1] - bpDrag.last[1];
   if (!dx && !dz) return;
@@ -1293,6 +1403,7 @@ window.addEventListener("pointermove", e => {
   drawBlueprint();
 });
 window.addEventListener("pointerup", () => {
+  bpPaint = false;
   if (!bpDrag) return;
   if (bpDrag.moved) { bpUndoStack.push(bpDrag.before); bpDirty = true; }
   bpDrag = null; bpVB = null; drawBlueprint();
@@ -1303,6 +1414,7 @@ function selObj() {
   if (!bpSel || !BP) return null;
   if (bpSel.kind === "building") return BP.buildings[bpSel.i];
   if (bpSel.kind === "yard") return BP.yard[bpSel.i];
+  if (bpSel.kind === "object") return BP.objects[bpSel.i];
   const f = floorOf(bpFloor);
   return ({ opening: f.openings, partition: f.partitions, room: f.rooms, furniture: f.furniture })[bpSel.kind][bpSel.i];
 }
@@ -1312,7 +1424,7 @@ function renderInspector() {
   const o = selObj(), el = $("bpInspect");
   if (!o) { el.classList.remove("on"); el.innerHTML = ""; return; }
   const k = bpSel.kind;
-  let h = `<b>${esc(k === "furniture" ? o.type : k === "opening" ? o.kind : k === "yard" ? o.type : k === "building" ? "building " + o.id : k)}</b>`;
+  let h = `<b>${esc(k === "furniture" || k === "yard" || k === "object" ? o.type : k === "opening" ? o.kind : k === "building" ? "building " + o.id : k)}</b>`;
   if (k === "building") {
     const r = o.roof || {};
     h += insField("Storeys", `<input type="number" min="1" max="4" data-k="storeys" value="${o.storeys}">`) +
@@ -1333,6 +1445,7 @@ function renderInspector() {
     if (o.kind !== "doorway") h += insField("Width", insSel("width", [["1", "1"], ["2", "2 (double)"]], String(o.width || 1)));
     if (o.kind === "window") h += insField("Height", insSel("height", [["1", "1"], ["2", "2"]], String(o.height || 2)));
   }
+  if (k === "object" && o.type === "planter") h += insField("Radius (2-5)", `<input type="number" min="2" max="5" step="0.1" data-k="r" value="${o.r || 2.6}">`);
   if (k === "room") h += insField("Room type", insSel("type", Object.keys(cat ? cat.rooms : {}), o.type));
   if (k === "furniture") {
     h += insField("Piece", insSel("type", Object.keys(ABBR).concat(["bed", "table", "chair", "lamp", "rug"]).sort(), o.type)) +
@@ -1348,7 +1461,7 @@ $("bpInspect").addEventListener("change", e => {
   if (!key || !o) return;
   snap();
   let v = e.target.value;
-  if (["storeys", "width", "height", "w", "d"].includes(key)) v = +v;
+  if (["storeys", "width", "height", "w", "d", "r"].includes(key)) v = +v;
   if (key === "storeys") {
     v = Math.max(1, Math.min(4, v));
     for (const f of BP.floors) if (f.index >= v) for (const a of ["openings", "partitions", "rooms", "furniture"]) f[a] = f[a].filter(x => x.building !== o.id);
@@ -1373,6 +1486,7 @@ function deleteSel() {
     BP.buildings.splice(bpSel.i, 1);
     for (const f of BP.floors) for (const a of ["openings", "partitions", "rooms", "furniture"]) f[a] = f[a].filter(x => x.building !== o.id && x.with !== o.id);
   } else if (bpSel.kind === "yard") BP.yard.splice(bpSel.i, 1);
+  else if (bpSel.kind === "object") BP.objects.splice(bpSel.i, 1);
   else { const f = floorOf(bpFloor); ({ opening: f.openings, partition: f.partitions, room: f.rooms, furniture: f.furniture })[bpSel.kind].splice(bpSel.i, 1); }
   bpSel = null; drawBlueprint();
 }
@@ -1398,14 +1512,14 @@ $("bpUndo").onclick = undoBp;
 // ---- the flow: lay out, approve, build
 function setBlueprint(bp, note) {
   BP = clone(bp); bpUndoStack = []; bpDirty = false; bpSel = null; bpTool = ""; bpVB = null;
-  if (!BP.yard) BP.yard = [];
+  for (const k of ["yard", "ground", "objects", "buildings", "floors"]) if (!BP[k]) BP[k] = [];
   bpFloor = "site"; fillAdd(); showView("bp"); drawBlueprint(); if (note) bpNote(note);
 }
 async function layoutPlan() {
   const msg = $("buildMsg");
   msg.className = ""; msg.textContent = "laying out…";
   try {
-    const r = await api("/api/layout", { style: plan.style, masses: plan.masses, features: plan.features, seed: +$("bSeed").value });
+    const r = await api("/api/layout", buildBody());       // a plan, a house or a street piece
     setBlueprint(r.blueprint);
     msg.textContent = "Blueprint ready: move things, add or delete, then Build 3D.";
   } catch (e) { msg.className = "err"; msg.textContent = e.message; }
@@ -1467,9 +1581,8 @@ function applyMode() {
   const on = bpModeOn();
   localStorage.setItem("cubemason.blueprintMode", on ? "1" : "0");
   $("modes").style.display = on ? "" : "none";
-  $("buildBtn").textContent = on && kind === "building" ? "Lay out blueprint" : "Build";
+  $("buildBtn").textContent = on ? "Lay out blueprint" : "Build";
   $("bpMode2").checked = on;                              // the same switch, also beside the Build button
-  $("bpModeHere").style.display = kind === "building" ? "" : "none";
   if (!on) showView("3d");
 }
 $("bpMode").checked = localStorage.getItem("cubemason.blueprintMode") === "1";
@@ -1576,6 +1689,7 @@ async function poll() {
 
 loadConfig();
 loadStyles();
+loadPluginKinds();
 loadCatalog();
 loadFiles();
 poll();

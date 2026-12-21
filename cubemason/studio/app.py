@@ -13,6 +13,7 @@ cannot drive it through your browser. Settings live in ~/.cubemason/studio.json.
 from __future__ import annotations
 
 import argparse
+import inspect
 import gzip
 import io
 import json
@@ -30,9 +31,11 @@ from mcstructure_mcp import server
 from mcstructure_mcp.export import to_mcfunction, to_schem
 
 from .. import __version__, tools
-from .. import yard
+from .. import streets, yard
+from ..house import house_blueprint
 from ..construct import construct
 from ..plan import FEATURE_FIELDS, MASS_FIELDS, plan_to_blueprint
+from ..plugins import plugin_kinds, summary as plugin_summary
 from ..presets import PRESETS
 from ..rooms import ROOMS
 from ..styles import ROOF_SHAPES, STREET_STYLES, STYLES, WALL_KINDS
@@ -133,9 +136,10 @@ def build(body: dict) -> dict:
     if AGENT.running:
         raise RuntimeError("The AI is building — wait or press Stop first.")
     kind = body.get("kind", "house")
-    if kind not in KINDS:
-        raise ValueError(f"Unknown kind {kind!r}. Kinds: {', '.join(KINDS)}")
-    tool, fields = KINDS[kind]
+    extra = plugin_kinds()
+    if kind not in KINDS and kind not in extra:
+        raise ValueError(f"Unknown kind {kind!r}. Kinds: {', '.join([*KINDS, *extra])}")
+    tool, fields = KINDS[kind] if kind in KINDS else (extra[kind].tool, extra[kind].casts())
     name = safe_name(body.get("name", ""))
     args = {k: cast(body[k]) for k, cast in fields.items() if k in body}
     t0 = time.perf_counter()
@@ -169,12 +173,28 @@ def build(body: dict) -> dict:
 
 
 def layout(body: dict) -> dict:
-    """Blueprint mode: a plan laid out as a blueprint, nothing built (nothing is opened or changed)."""
-    masses = body.get("masses")
-    if not isinstance(masses, list) or not masses:
-        raise ValueError("A plan needs at least one mass.")
-    bp = plan_to_blueprint(masses, body.get("style") or "spruce", bool(body.get("chimney", True)),
-                           int(body.get("seed", 0)), body.get("features") or [])
+    """Blueprint mode: what the Build panel would build, laid out as a blueprint and not built (nothing is
+    opened or changed): a plan, a house, or a street piece."""
+    kind = body.get("kind", "building")
+    if kind not in KINDS:
+        raise ValueError(f"Unknown kind {kind!r}. Kinds: {', '.join(KINDS)}")
+    args = {k: cast(body[k]) for k, cast in KINDS[kind][1].items() if k in body}
+    if kind == "building":
+        if not args.get("masses"):
+            raise ValueError("A plan needs at least one mass.")
+        bp = plan_to_blueprint(args["masses"], args.get("style") or "spruce", args.get("chimney", True),
+                               args.get("seed", 0), args.get("features") or [])
+    elif kind == "house":
+        pw, pd = args.pop("plot_width", 0), args.pop("plot_depth", 0)
+        if bool(pw) != bool(pd):
+            raise ValueError("Give both plot_width and plot_depth, or neither.")
+        args["width"] = max(5, min(15, args.get("width", 9)))
+        args["depth"] = max(5, min(15, args.get("depth", 7)))
+        bp = house_blueprint(plot=(pw, pd) if pw else None, **args)
+    else:
+        fn = streets.BLUEPRINTS[kind]
+        allowed = inspect.signature(fn).parameters
+        bp = fn(**{k: v for k, v in args.items() if k in allowed})
     return {"ok": True, "blueprint": bp}
 
 
@@ -287,6 +307,9 @@ class Handler(BaseHTTPRequestHandler):
                 "house": [{"name": n, "description": st.description} for n, st in STYLES.items()],
                 "street": [{"name": n, "description": st.description} for n, st in STREET_STYLES.items()],
             })
+        if url.path == "/api/plugins":
+            return self._json({"plugins": plugin_summary(),
+                               "kinds": [k.describe() for k in plugin_kinds().values()]})
         if url.path == "/api/blueprint":
             name = q.get("name") or AGENT.current or ""
             bp = tools.BLUEPRINTS.get(name)
@@ -401,6 +424,8 @@ def main() -> None:
     url = f"http://127.0.0.1:{a.port}/"
     print(f"Cubemason Studio {__version__} at {url}  (Ctrl+C to stop)")
     print(f"Saves into {server.WORKSPACE}")
+    for p in plugin_summary():
+        print(f"Plugin {p['name']}: {', '.join(p['kinds'] or p['tools']) or 'styles only'}")
     if not a.no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:

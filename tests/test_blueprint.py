@@ -93,3 +93,43 @@ def test_propose_building_shows_a_blueprint_and_builds_nothing():
     assert r["proposed"] == "proposed_bakery" and "Stop here" in r["next"]
     assert tools.PROPOSAL["blueprint"]["buildings"] and tools.PROPOSAL["note"] == "a corner bakery"
     assert set(base.STRUCTURES) == before
+
+
+# ------------------------------------------------------------------ houses and street pieces
+from cubemason import streets                                     # noqa: E402
+from cubemason.house import build_house, house_blueprint         # noqa: E402
+
+
+@pytest.mark.parametrize("plot", [None, (29, 31)])
+def test_a_house_is_built_from_its_blueprint(plot):
+    s1, info = build_house("h", 9, 7, 2, "dark_oak", seed=3, plot=plot)
+    s2, _ = construct(info["blueprint"], "h")
+    assert s1.blocks == s2.blocks and s1.size == s2.size
+    assert house_blueprint(9, 7, 2, "dark_oak", seed=3, plot=plot) == info["blueprint"]
+
+
+def test_a_house_moved_off_its_plot_is_cut_off_with_a_note():
+    bp = house_blueprint(9, 7, 1, plot=(25, 25))
+    b = bp["buildings"][0]
+    b["box"] = [b["box"][0] + 12, b["box"][1], b["box"][2] + 12, b["box"][3]]
+    _, info = construct(bp, "h")
+    assert any("past the site's edges" in n for n in info["notes"])
+
+
+@pytest.mark.parametrize("kind", list(streets.PIECES))
+def test_street_pieces_are_built_from_their_blueprints(kind):
+    s1, info = streets.PIECES[kind](seed=4)
+    s2, _ = construct(info["blueprint"], kind)
+    assert s1.blocks == s2.blocks and s1.size == s2.size and info["notes"] == []
+
+
+def test_street_ground_and_lamps_can_be_changed():
+    bp = streets.junction_blueprint("ns", style="cobble")
+    bp["ground"].append([0, 0, "border"])
+    bp["objects"].append({"type": "lamp", "x": 3, "z": 3})
+    s, info = construct(bp, "j")
+    lanterns = [p for p, b in s.blocks.items() if "lantern" in b]
+    assert len(lanterns) == 2 and all(p[2] == 3 for p in lanterns)          # under the lamp's two arms
+    assert s.get(0, 0, 0) is not None and info["notes"] == []
+    bp["ground"].append([1, 1, "marble"])
+    assert any("unknown role" in n for n in construct(bp, "j")[1]["notes"])

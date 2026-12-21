@@ -11,6 +11,7 @@ from mcstructure_mcp.studio.agent import Agent
 from mcstructure_mcp.studio.llm import make_chat
 
 from .. import tools
+from ..plugins import load_plugins, plugin_instructions, plugin_mutating, plugin_tools
 
 SYSTEM = """You are the builder in Cubemason Studio, a Minecraft structure editor. You build with Cubemason's
 finished building parts: they carry the design, you choose what goes where.
@@ -75,12 +76,20 @@ def install() -> None:
     global _INSTALLED
     if _INSTALLED:
         return
-    ours = {fn.__name__: fn for fn in [*tools.TOOLS, tools.propose_building]}   # proposing needs the blueprint
+    load_plugins()
+    # proposing needs the blueprint; plugin tools come right after Cubemason's own
+    ours = {fn.__name__: fn for fn in [*tools.TOOLS, tools.propose_building, *plugin_tools()]}
     original = studio_tools._function
     studio_tools._function = lambda name: ours[name] if name in ours else original(name)
     studio_tools.TOOL_NAMES[:0] = [n for n in ours if n not in studio_tools.TOOL_NAMES]
-    studio_tools.MUTATING |= tools.MUTATING
+    studio_tools.MUTATING |= tools.MUTATING | plugin_mutating()
     _INSTALLED = True
+
+
+def system_prompt() -> str:
+    """Studio's instructions, with what the loaded plugins add."""
+    extra = plugin_instructions()
+    return SYSTEM + ("\n\nProject plugins\n" + extra if extra else "")
 
 
 class CubemasonAgent(Agent):
@@ -96,7 +105,7 @@ class CubemasonAgent(Agent):
             raise RuntimeError("Already running — wait or press Stop.")
         install()
         if self.chat is None or any(cfg.get(k) != self.cfg.get(k) for k in ("provider", "model", "api_key", "base_url")):
-            self.chat = make_chat(cfg, SYSTEM)
+            self.chat = make_chat(cfg, system_prompt())
             self.cfg = dict(cfg)          # so the base class keeps this chat instead of making its own
         if self.context:
             message = f"(Context: {self.context})\n\n{message}"
