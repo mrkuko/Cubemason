@@ -179,12 +179,15 @@ def test_the_editor_draws_the_same_walls(tmp_path):
                       "cells": sorted(f"{x},{z}" for x, z in cells),
                       "sides": {f"{x},{z}": w.side(x, z) for x, z in w.rim},
                       "runs": {f"{x},{z}": w.run(x, z, 2) for x, z in w.rim},
-                      "corners": sorted(f"{x},{z}" for x, z in w.corners)})
+                      "corners": sorted(f"{x},{z}" for x, z in w.corners),
+                      "posts3": sorted(f"{x},{z}" for x, z in w.posts(3)),
+                      "posts4": sorted(f"{x},{z}" for x, z in w.posts(4))})
     page = (Path(__file__).parents[1] / "cubemason" / "studio" / "static" / "index.html").read_text(encoding="utf-8")
     js = "\n".join(re.findall(r"<script>(.*?)</script>", page, re.S))
     parts = [re.search(r"const DIR = .*?;\n", js).group(0), re.search(r"const R9 = .*?;\n", js).group(0),
              re.search(r"const cmpCell = .*?;\n", js).group(0)]
-    for name in ("shapeCells", "shapePolygon", "clipPolygon", "segDist", "makeWalls", "outSides", "edgeOf"):
+    for name in ("shapeCells", "shapePolygon", "clipPolygon", "segDist", "makeWalls", "outSides", "edgeOf", "pyRound",
+                 "bayPosts"):
         parts.append(re.search(r"function " + name + r"\(.*?\n}\n", js, re.S).group(0))
     (tmp_path / "cases.json").write_text(json.dumps(cases), encoding="utf-8")
     (tmp_path / "check.js").write_text("\n".join(parts) + r"""
@@ -197,6 +200,7 @@ for (const c of cases) {
     if (W.side(x, z) !== s) bad.push(["side", c.shape, k]);
     if (JSON.stringify(W.run(x, z, 2)) !== JSON.stringify(c.runs[k])) bad.push(["run", c.shape, k]); }
   if (JSON.stringify([...W.corners].sort()) !== JSON.stringify(c.corners)) bad.push(["corners", c.shape]);
+  for (const n of [3, 4]) if (JSON.stringify([...W.posts(n)].sort()) !== JSON.stringify(c["posts" + n])) bad.push(["posts" + n, c.shape]);
 }
 console.log(JSON.stringify(bad));
 """, encoding="utf-8")

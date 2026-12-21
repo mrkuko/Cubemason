@@ -35,6 +35,7 @@ from .. import streets, yard
 from ..house import house_blueprint
 from ..construct import construct
 from .. import furniture
+from ..design import plan as design_plan, tools as design_tools
 from ..footprint import SHAPES
 from ..plan import FEATURE_FIELDS, MASS_FIELDS, plan_to_blueprint
 from .. import plugins
@@ -89,6 +90,61 @@ def save_config(cfg: dict) -> None:
         os.chmod(CONFIG, 0o600)
     except OSError:
         pass
+
+
+# ------------------------------------------------------------------ staged design (docs/design-staged-building.md)
+def design_state(storey=None) -> dict:
+    """The current design session for the panel: stage, approval waiting, issues, summary, the plan."""
+    name = design_tools.CURRENT["name"]
+    s = design_tools.SESSIONS.get(name or "")
+    if s is None:
+        return {"session": None}
+    d = s.derived
+    st = int(storey) if storey not in (None, "", "site") else None
+    out = {"session": s.name, "stage": s.stage_name(), "stage_index": s.stage, "waiting": s.waiting,
+           "approved": s.approved, "autopilot": sorted(s.autopilot), "rev": s.rev, "log": len(s.log),
+           "answer": s.answer(), "core": s.design.get("core") or {}, "storeys": len(d.storeys) if d else 0}
+    if d is not None:
+        out["svg"] = design_plan.svg(d, st if st is None or st < len(d.storeys) else None,
+                                     f"{s.name} · {s.stage_name()}")
+    return out
+
+
+def design_act(body: dict) -> dict:
+    """The person's side of a session: approve, send back with a comment, edit the massing, autopilot. After
+    an approval or a send-back the AI is asked to carry on."""
+    s = design_tools.current()
+    act = body.get("act")
+    if act == "approve":
+        out = s.call("approve", {"approval": body.get("approval") or s.waiting}, by="person")
+        follow = f"(The person approved {body.get('approval') or 'it'}.) Continue with the next stage."
+    elif act == "send_back":
+        comment = (body.get("comment") or "").strip()
+        if not comment:
+            raise ValueError("Say what to change.")
+        out = s.call("send_back", {"approval": body.get("approval") or s.waiting, "comment": comment}, by="person")
+        follow = f"(The person sent it back.) {comment}"
+    elif act == "edit":
+        out = s.call("edit_massing", {k: v for k, v in (body.get("changes") or {}).items()
+                                      if k in ("shape", "width", "depth", "storeys", "storey_height", "front", "setback")},
+                     by="person")
+        follow = None
+    elif act == "autopilot":
+        out = s.call("set_autopilot", {"approval": body.get("approval"), "on": bool(body.get("on", True))}, by="person")
+        follow = None
+    else:
+        raise ValueError(f"Unknown act {act!r}")
+    if out.get("error"):
+        raise ValueError(out["error"])
+    s.save(design_tools.designs_folder())
+    design_tools.show(s)
+    changed(s.name)
+    if follow and not AGENT.running:
+        try:
+            AGENT.start(follow, load_config(), design=True)
+        except RuntimeError:
+            pass
+    return {"ok": True, "answer": out}
 
 
 # ------------------------------------------------------------------ plugins
@@ -380,6 +436,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"name": name, "plan": plan}) if plan else self._send(204, b"")
         if url.path == "/api/files":
             return self._json({"folder": str(server.WORKSPACE), "files": files()})
+        if url.path == "/api/design":
+            return self._json(design_state(q.get("storey")))
         if url.path == "/api/preview":
             cut = q.get("cut_y")
             png = preview_png(q.get("view", "se"), int(cut) if cut not in (None, "") else None)
@@ -441,10 +499,15 @@ class Handler(BaseHTTPRequestHandler):
                 cfg = load_config()
                 if not cfg.get("api_key") and cfg.get("provider") == "anthropic":
                     return self._json({"error": "Add your API key in Settings first."}, 400)
+                if body.get("design"):
+                    AGENT.start(text, cfg, design=True)
+                    return self._json({"ok": True})
                 if body.get("blueprint"):
                     text = "(Blueprint first) " + text
                 AGENT.start(text, cfg)
                 return self._json({"ok": True})
+            if path == "/api/design/act":
+                return self._json(design_act(body))
             if path == "/api/stop":
                 AGENT.stop()
                 return self._json({"ok": True})

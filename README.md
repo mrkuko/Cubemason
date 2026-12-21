@@ -209,6 +209,18 @@ blueprint building can be more than a box:
 
 Styles have optional blocks for these: `railing`, `accent`, `glow` and `finial`.
 
+### Staged design (in progress)
+
+A building can also be **designed in stages** with a steering program that leads the AI (or a person, or
+nobody) through brief, massing, structure and later floors, doors, windows and furniture, and stops for
+the person's approval in between. The AI never places blocks: it makes decisions (a face, a segment, a
+room) and the program works out the geometry, checks it (does every wall stand on something? does every
+arch fit?) and says what to do next. The design is in
+[docs/design-staged-building.md](docs/design-staged-building.md); the code in
+[cubemason/design/](cubemason/design/). In Studio: the AI tab's **Staged design** switch. So far: the
+massing (any shape, storeys, setbacks and jetties) and the structure (walls, frames or piers, arcades with
+round, pointed, segmental or flat arches, beams, roofs), with approvals A and B.
+
 ### Streets and street furniture
 
 Finished pieces made to be joined end to end, e.g. as the street pieces of a jigsaw village: the ground is

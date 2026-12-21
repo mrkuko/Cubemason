@@ -11,7 +11,25 @@ from mcstructure_mcp.studio.agent import Agent
 from mcstructure_mcp.studio.llm import make_chat
 
 from .. import tools
+from ..design import tools as design_tools
 from ..plugins import load_plugins, plugin_instructions, plugin_mutating, plugin_tools
+
+DESIGN_SYSTEM = """You design a building in stages with Cubemason's design session. You never place blocks: you
+make the design decisions; the session works out the geometry, checks it and tells you what to do next.
+
+- Start with design_start(name) (a short name from the request, like stone_house). Every answer has: stage,
+  changed, issues (each with fixes), summary, next. Do what `next` says.
+- At each stage, set what the request asks for with that stage's design_set_… tool; for everything the
+  request does not say, design_accept_suggestion. Fix issues with one of their fixes, then design_next_stage.
+- Name things by the ids in the summary: a wall segment is like S.1@0 (face S, its first segment, the ground
+  storey; @1 is the storey above). Never use coordinates.
+- When an answer says an approval is waiting, stop calling tools and say in one or two lines what you
+  propose. The person approves it, edits it or sends it back; you then get a message to continue.
+- If an answer has person_said, that is the person's comment on your proposal: change what it asks, then
+  design_next_stage again.
+- design_plan and design_render show the design as it stands, if you want to look.
+- At stage 9 call design_finish, then say in a line what was built.
+Be decisive; do not ask questions. Reply in the user's language."""
 
 SYSTEM = """You are the builder in Cubemason Studio, a Minecraft structure editor. You build with Cubemason's
 finished building parts: they carry the design, you choose what goes where.
@@ -78,11 +96,12 @@ def install() -> None:
         return
     load_plugins()
     # proposing needs the blueprint; plugin tools come right after Cubemason's own
-    ours = {fn.__name__: fn for fn in [*tools.TOOLS, tools.propose_building, *plugin_tools()]}
+    ours = {fn.__name__: fn for fn in [*tools.TOOLS, tools.propose_building, *plugin_tools(), *design_tools.TOOLS]}
+    names = [fn.__name__ for fn in [*tools.TOOLS, tools.propose_building, *plugin_tools()]]
     original = studio_tools._function
     studio_tools._function = lambda name: ours[name] if name in ours else original(name)
-    studio_tools.TOOL_NAMES[:0] = [n for n in ours if n not in studio_tools.TOOL_NAMES]
-    studio_tools.MUTATING |= tools.MUTATING | plugin_mutating()
+    studio_tools.TOOL_NAMES[:0] = [n for n in names if n not in studio_tools.TOOL_NAMES]
+    studio_tools.MUTATING |= tools.MUTATING | plugin_mutating() | design_tools.MUTATING
     _INSTALLED = True
 
 
@@ -99,18 +118,41 @@ class CubemasonAgent(Agent):
     def __init__(self):
         super().__init__()
         self.context: str | None = None
+        self.mode = "build"           # or "design": the staged design session's tools only
+        self._design = False
 
-    def start(self, message: str, cfg: dict) -> None:
+    def start(self, message: str, cfg: dict, design: bool = False) -> None:
         if self.running:
             raise RuntimeError("Already running — wait or press Stop.")
         install()
-        if self.chat is None or any(cfg.get(k) != self.cfg.get(k) for k in ("provider", "model", "api_key", "base_url")):
-            self.chat = make_chat(cfg, system_prompt())
+        mode = "design" if design else "build"
+        if self.chat is None or self.mode != mode or \
+                any(cfg.get(k) != self.cfg.get(k) for k in ("provider", "model", "api_key", "base_url")):
+            self.chat = make_chat(cfg, DESIGN_SYSTEM if design else system_prompt())
             self.cfg = dict(cfg)          # so the base class keeps this chat instead of making its own
-        if self.context:
+            self.mode = mode
+        if self.context and not design:
             message = f"(Context: {self.context})\n\n{message}"
             self.context = None
+        self._design = design
         super().start(message, cfg)
+
+    def _run(self) -> None:
+        if not self._design:
+            return super()._run()
+        # design mode: the model sees the design session's tools and nothing else
+        saved = list(studio_tools.TOOL_NAMES)
+        studio_tools.TOOL_NAMES[:] = [fn.__name__ for fn in design_tools.TOOLS]
+        try:
+            super()._run()
+        finally:
+            studio_tools.TOOL_NAMES[:] = saved
+
+    def _exec(self, call):
+        out = super()._exec(call)
+        if call.name.startswith("design_") and design_tools.CURRENT["name"]:
+            self.current = design_tools.CURRENT["name"]
+        return out
 
     def reset(self) -> None:
         super().reset()

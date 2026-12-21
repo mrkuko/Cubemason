@@ -12,6 +12,7 @@ from mcstructure_mcp import server as base
 from mcstructure_mcp.studio.tools import TOOL_NAMES
 
 from . import tools
+from .design import tools as design_tools
 from .plugins import load_plugins, plugin_instructions, plugin_tools
 
 INSTRUCTIONS = """Cubemason builds Minecraft structures from finished building parts. For a house, call `house`
@@ -37,7 +38,7 @@ def make_server(plugins: list[str] = ()) -> MCPServer:
     load_plugins(extra=[(p, "--plugin") for p in plugins])
     extra = plugin_instructions()
     mcp = MCPServer("cubemason", instructions=INSTRUCTIONS + ("\n\n" + extra if extra else ""))
-    for fn in [*tools.TOOLS, *plugin_tools()]:
+    for fn in [*tools.TOOLS, *plugin_tools(), *design_tools.TOOLS]:
         mcp.add_tool(fn)
     for name in base_tool_names():
         mcp.add_tool(getattr(base, name))

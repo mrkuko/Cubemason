@@ -175,6 +175,20 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
 .hint { font-size: 12px; color: var(--dim); }
 .hint a { color: var(--accent); }
 .plugs { display: flex; flex-direction: column; gap: 6px; }
+#designPanel { display: none; flex-direction: column; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line, #3334); max-height: 62%; overflow: auto; }
+#designPanel.on { display: flex; }
+#designPanel .dhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#dApprovals span { font-size: 11px; padding: 2px 6px; border-radius: 9px; margin-left: 4px; border: 1px solid var(--line, #3334); color: var(--dim); }
+#dApprovals span.ok { color: #7fe0a0; border-color: #7fe0a0; }
+#dApprovals span.wait { color: #ffc94d; border-color: #ffc94d; }
+#dPlan svg { width: 100%; height: auto; max-height: 360px; border-radius: 6px; }
+#dWait { display: none; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid #ffc94d66; border-radius: 8px; }
+#dWait.on { display: flex; }
+#dWait .dwhy { font-size: 12.5px; color: #ffc94d; }
+#dEdit .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+#dEdit label { font-size: 11.5px; }
+#dIssues { font-size: 12px; color: var(--err); }
+#dIssues div { margin: 2px 0; }
 .plug { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; padding: 6px 8px;
   border: 1px solid var(--line, #3334); border-radius: 6px; }
 .plug > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -354,6 +368,29 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
     </div>
 
     <div id="aiPane" class="pane">
+      <div id="designPanel">
+        <div class="dhead"><b id="dTitle">Design</b><span id="dApprovals"></span></div>
+        <div class="seg" id="dStoreys"></div>
+        <div id="dPlan"></div>
+        <div id="dWait">
+          <div class="dwhy" id="dWhy"></div>
+          <div id="dEdit">
+            <div class="grid3">
+              <label>Shape <select id="dShape"></select></label>
+              <label>Width <input id="dW" type="number" min="5" max="31"></label>
+              <label>Depth <input id="dD" type="number" min="5" max="31"></label>
+              <label>Storeys <input id="dN" type="number" min="1" max="4"></label>
+              <label>Storey height <input id="dH" type="number" min="3" max="8"></label>
+              <label>Front <select id="dFront"><option>N</option><option>E</option><option>S</option><option>W</option></select></label>
+            </div>
+            <button id="dEditBtn" title="Change the massing yourself; your change is pinned">Apply my change</button>
+          </div>
+          <textarea id="dComment" placeholder="What should change? (e.g. make it wider, the front to the east)"></textarea>
+          <div class="row"><button id="dApprove" class="primary">Approve</button><button id="dBack">Send back</button>
+            <label class="check" title="Approve this step automatically next time"><input type="checkbox" id="dAuto"> autopilot</label></div>
+        </div>
+        <div id="dIssues"></div>
+      </div>
       <div id="log">
         <div id="empty">
           <h2>Describe what to build.</h2>
@@ -374,6 +411,7 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
           <button id="sendBtn" class="primary">Send</button>
           <button id="stopBtn" class="danger" disabled>Stop</button>
           <button id="newBtn" title="Start a new conversation (the structure stays open)">New chat</button>
+          <label class="check" title="The AI designs in stages (massing, structure…) and stops for your approval; it places no blocks itself"><input type="checkbox" id="aiDesign"> Staged design</label>
 
           <span id="status" class="meta"></span>
         </div>
@@ -1088,6 +1126,14 @@ function segDist(p, a, b) {
   return Math.hypot(p[0] - a[0] - t * ax, p[1] - a[1] - t * az);
 }
 const cmpCell = (p, q) => p[0] - q[0] || p[1] - q[1];
+// Python's round(): halves go to the even neighbour (so the editor puts posts where construct() does)
+function pyRound(v) { const f = Math.floor(v), d = v - f; return Math.abs(d - .5) < 1e-9 ? (f % 2 === 0 ? f : f + 1) : Math.round(v); }
+function bayPosts(length, spacing) {
+  if (length <= 2) return Array.from({ length }, (_, i) => i);
+  const gaps = Math.max(1, pyRound((length - 1) / spacing)), out = new Set();
+  for (let i = 0; i <= gaps; i++) out.add(pyRound(i * (length - 1) / gaps));
+  return [...out].sort((a, b) => a - b);
+}
 function makeWalls(cells, polygon) {
   const rim = edgeOf(cells), E = 1e-6;
   let pts = polygon.filter((p, i) => Math.hypot(p[0] - polygon[(i - 1 + polygon.length) % polygon.length][0], p[1] - polygon[(i - 1 + polygon.length) % polygon.length][1]) > E);
@@ -1121,6 +1167,12 @@ function makeWalls(cells, polygon) {
   const rimSet = new Set(rim.map(c => c + ""));
   const W = {
     faces, corners, faceOf,
+    posts(spacing) {
+      // every corner, and evenly along each face (core.bay_posts)
+      const out = new Set(corners);
+      for (const f of faces) for (const i of bayPosts(f.cells.length, spacing)) out.add(f.cells[i] + "");
+      return out;
+    },
     face(x, z) { const k = faceOf.get(x + "," + z); return k == null ? null : faces[k]; },
     side(x, z) {
       if (!rimSet.has(x + "," + z) || corners.has(x + "," + z)) return null;
@@ -1518,6 +1570,7 @@ function fillAdd() {
        ["Street furniture", [["obj:lamp", "lamp"], ["obj:planter", "planter"]]]]
     : [["Walls", [["window", "window"], ["door", "door"], ["entrance", "open entrance (no door, 3 wide)"], ["doorway", "doorway (open)"],
          ["part:z", "partition ↕ (north–south)"], ["part:x", "partition ↔ (east–west)"],
+         ["fill:windows", "fill windows (every bay of the clicked building)"],
          ...(bpFloor > 0 ? [["balcony", "balcony (on an outside wall)"], ["void", "void / atrium (a hole in this floor)"]] : [])]],
        ["Room type (click inside a room)", Object.keys(cat ? cat.rooms : {}).map(k => ["room:" + k, k])],
        ["Furniture", Object.keys(cat ? cat.furniture : {}).map(k => ["piece:" + k, k])]];
@@ -1554,6 +1607,13 @@ function addAt(x, z) {
     return drawBlueprint();
   }
   const i = bpFloor, f = floorOf(i);
+  if (t === "fill:windows") {
+    const b = buildingAt(i, x, z, false) || buildingAt(i, x, z, true);
+    if (!b) return bpNote("Click a building to fill its walls with windows.", true);
+    snap(); const n = fillWindows(b, i);
+    bpNote(n ? `${n} windows added to ${b.id}, floor ${i + 1}.` : "Every bay already has a window.");
+    return drawBlueprint();
+  }
   if (t === "balcony") {
     const b = buildingAt(i, x, z, true);
     if (!b) return bpNote("A balcony goes on an outside wall of this floor: click one.", true);
@@ -1620,10 +1680,85 @@ function moveBuilding(b, dx, dz) {
     for (const r of [...f.rooms, ...f.furniture, ...(f.balconies || []), ...(f.voids || [])]) if (r.building === b.id) { r.x += dx; r.z += dz; }
   }
 }
+// A shaped building's walls all change when its box does: what stands on it is carried over in proportion
+// and snapped to the new walls (openings, balconies) or floor (furniture, rooms, voids); on a box only the
+// moving wall's things move (below).
+function nearest(cands, x, z) {
+  let best = null, bd = Infinity;
+  for (const c of cands) { const d = (c[0] - x) ** 2 + (c[1] - z) ** 2; if (d < bd || (d === bd && cmpCell(c, best) < 0)) { bd = d; best = c; } }
+  return best;
+}
+function resnap(b, oldBox) {
+  const nb = b.box, sc = (v, a1, a2, b1, b2) => a2 === a1 ? b1 : b1 + (v - a1) * (b2 - b1) / (a2 - a1);
+  const map = (x, z) => [sc(x, oldBox[0], oldBox[2], nb[0], nb[2]), sc(z, oldBox[1], oldBox[3], nb[1], nb[3])];
+  for (const f of BP.floors) {
+    const i = f.index; if (i >= b.storeys) continue;
+    const W = wallsOf(b, i), wall = edgeOf(cellsOf(b, i)).filter(([x, z]) => W.side(x, z));
+    const inner = [...innerOf(b, i)].map(k => k.split(",").map(Number)), taken = new Set();
+    for (const o of [...(f.openings || []), ...(f.balconies || [])]) {
+      if (o.building !== b.id || o.with) continue;
+      const [mx, mz] = map(o.x, o.z), side = o.side;
+      const needStraight = (f.balconies || []).includes(o) || o.kind === "door";
+      let cands = wall.filter(([x, z]) => !taken.has(x + "," + z) && (!needStraight || W.face(x, z).straight));
+      const same = cands.filter(([x, z]) => W.side(x, z) === side);
+      const c = nearest(same.length ? same : cands, mx, mz);
+      if (c) { o.x = c[0]; o.z = c[1]; if (o.side) o.side = W.side(c[0], c[1]); for (const k of openingCells(o, b, i)) taken.add(k + ""); }
+    }
+    // furniture: the nearest place where the whole piece fits on free floor; rooms and voids: the nearest cell
+    const innerSet = innerOf(b, i), used = new Set();
+    const hangs = p => cat && cat.furniture[p.type] && cat.furniture[p.type].hangs;
+    for (const p of (f.furniture || []).filter(p => p.building === b.id).sort((a, c) => pieceCells(c).length - pieceCells(a).length)) {
+      const [mx, mz] = map(p.x, p.z);
+      const order = inner.slice().sort((a, c) => ((a[0] - mx) ** 2 + (a[1] - mz) ** 2) - ((c[0] - mx) ** 2 + (c[1] - mz) ** 2) || cmpCell(a, c));
+      for (const [x, z] of order) {
+        const cells = hangs(p) ? [] : pieceCells({ ...p, x, z });
+        if (cells.every(([cx, cz]) => innerSet.has(cx + "," + cz) && !used.has(cx + "," + cz))) {
+          p.x = x; p.z = z; for (const c of cells) used.add(c + ""); break;
+        }
+      }
+    }
+    for (const o of [...(f.rooms || []), ...(f.voids || [])]) {
+      if (o.building !== b.id) continue;
+      const [mx, mz] = map(o.x, o.z), c = nearest(inner, Math.round(mx), Math.round(mz));
+      if (c) { o.x = c[0]; o.z = c[1]; }
+    }
+  }
+  if (b.ladder) { const c = nearest([...innerOf(b, 1 < b.storeys ? 1 : 0)].map(k => k.split(",").map(Number)), ...map(b.ladder.x, b.ladder.z)); if (c) { b.ladder.x = c[0]; b.ladder.z = c[1]; } }
+}
+function ladderSpot(b) {
+  // a ladder inside: the inner cell nearest the north-west corner of the box
+  const c = nearest([...innerOf(b, 0)].map(k => k.split(",").map(Number)), b.box[0] + 1, b.box[1] + 1);
+  return { x: c[0], z: c[1], facing: "south" };
+}
+// a window in every bay between posts of one storey's walls (where the wall kind puts its posts or pilasters)
+function fillWindows(b, i) {
+  const f = floorOf(i), W = wallsOf(b, i), kind = (b.walls || [])[Math.min(i, (b.walls || []).length - 1)] || "";
+  const posts = W.posts(kind === "panel" ? 3 : 4), taken = new Set();
+  for (const o of f.openings) if (o.building === b.id) for (const c of openingCells(o, b, i)) taken.add(c + "");
+  const h = Math.max(1, Math.min(3, (b.storey_height || 4) - 3 + (kind === "panel" ? 0 : 1))), most = kind === "panel" ? 5 : 2;
+  let added = 0;
+  for (const face of W.faces) {
+    let bay = [];
+    const flush = () => {
+      if (bay.length) {
+        const w = Math.min(most, bay.length), start = bay[Math.floor((bay.length - w) / 2)];
+        f.openings.push({ kind: "window", building: b.id, x: start[0], z: start[1], side: W.side(start[0], start[1]), width: w, height: h });
+        added++;
+      }
+      bay = [];
+    };
+    for (const c of face.cells) {
+      if (posts.has(c + "") || taken.has(c + "") || !W.side(c[0], c[1])) flush(); else bay.push(c);
+    }
+    flush();
+  }
+  return added;
+}
 function resizeBuilding(b, edge, d) {
   const k = { west: 0, north: 1, east: 2, south: 3 }[edge], box = [...b.box], old = box[k];
   box[k] += d;
   if (box[2] - box[0] < 2 || box[3] - box[1] < 2) return;
+  if ((b.shape || "box") !== "box") { const before = b.box; b.box = box; resnap(b, before); return; }
   const [dx, dz] = edge === "east" || edge === "west" ? [d, 0] : [0, d];
   for (const f of BP.floors) {
     // what stands on the moving wall goes with it; partitions reaching it are stretched to it
@@ -1784,13 +1919,21 @@ $("bpInspect").addEventListener("change", e => {
   if (key === "storeys") {
     v = Math.max(1, Math.min(4, v));
     for (const f of BP.floors) if (f.index >= v) for (const a of FLOOR_LISTS) f[a] = (f[a] || []).filter(x => x.building !== o.id);
-    if (v > 1 && !o.ladder) o.ladder = { x: o.box[0] + 1, z: o.box[1] + 1, facing: "south" };
+    const before = o.storeys;
     o.storeys = v;
+    if (v > 1 && !o.ladder && (o.shape || "box") === "box") o.ladder = { x: o.box[0] + 1, z: o.box[1] + 1, facing: "south" };
+    for (let k = before; k < v; k++) {                     // a new storey: the windows of the one below
+      const below = floorOf(k - 1).openings.filter(w => w.building === o.id && w.kind === "window"), here = floorOf(k);
+      for (const w of below) if (wallSide(o, k, w.x, w.z) && !here.openings.some(x => x.building === o.id && x.x === w.x && x.z === w.z))
+        here.openings.push({ ...clone(w), height: Math.min(w.height || 2, Math.max(1, (o.storey_height || 4) - 2)) });
+    }
   } else if (key.startsWith("roof.")) { o.roof = { ...(o.roof || {}), [key.slice(5)]: v }; }
-  else if (key.startsWith("setback.")) { o.setback = { ...(o.setback || {}), [key.slice(8)]: Math.max(0, v) }; }
+  else if (key.startsWith("setback.")) { o.setback = { ...(o.setback || {}), [key.slice(8)]: Math.max(0, v) }; resnap(o, o.box); }
   else if (key === "shape") {
     o.shape = v;
-    if (v !== "box") { o.jetty = []; o.roof = { ...(o.roof || {}), shape: "flat" }; delete o.roof.ridge; delete o.roof.slope; }
+    if (v !== "box") { o.jetty = []; o.roof = { ...(o.roof || {}), shape: "flat" }; delete o.roof.ridge; delete o.roof.slope;
+                       if (o.ladder) o.ladder = ladderSpot(o); }
+    resnap(o, o.box);
   }
   else if (key.startsWith("walls.")) {
     const w = o.walls && o.walls.length ? [...o.walls] : [v, v], j = +key.slice(6);
@@ -1938,7 +2081,7 @@ function addEvent(ev) {
 async function send(text) {
   text = (text ?? $("msg").value).trim();
   if (!text) return;
-  try { await api("/api/chat", { message: text, blueprint: bpModeOn() }); $("msg").value = ""; running = true; }
+  try { await api("/api/chat", { message: text, blueprint: bpModeOn(), design: $("aiDesign").checked }); $("msg").value = ""; running = true; }
   catch (e) { addEvent({ kind: "error", text: e.message }); if (/Settings/.test(e.message)) $("settingsBtn").click(); }
 }
 $("sendBtn").onclick = () => send();
@@ -1948,6 +2091,55 @@ $("newBtn").onclick = async () => {
   try { await api("/api/reset", {}); $("log").innerHTML = ""; since = 0; } catch (e) { alert(e.message); }
 };
 document.querySelectorAll(".chip").forEach(c => c.onclick = () => { $("msg").value = c.textContent; $("msg").focus(); });
+
+// ---------------------------------------------------------------- the staged design panel
+let dRev = null, dStorey = "site";
+const APPROVAL_NAMES = { A: "the site", B: "structure and floors", C: "openings and outside", D: "the interior" };
+try { $("aiDesign").checked = localStorage.getItem("cubemason.design") === "1"; } catch (e) {}
+$("aiDesign").onchange = () => { try { localStorage.setItem("cubemason.design", $("aiDesign").checked ? "1" : "0"); } catch (e) {} };
+async function loadDesign(force) {
+  let d;
+  try { d = await api(`/api/design?storey=${dStorey}`); } catch (e) { return; }
+  const panel = $("designPanel");
+  if (!d.session) { panel.classList.remove("on"); return; }
+  const key = [d.session, d.rev, d.log, d.waiting, d.stage, dStorey].join("|");
+  if (!force && key === dRev) return;
+  dRev = key;
+  panel.classList.add("on");
+  $("dTitle").textContent = `Design ${d.session} · stage ${d.stage}`;
+  $("dApprovals").innerHTML = ["A", "B", "C", "D"].map(a =>
+    `<span class="${d.approved.includes(a) ? "ok" : d.waiting === a ? "wait" : ""}" title="${esc(APPROVAL_NAMES[a])}">${a}${d.autopilot.includes(a) ? " ⟳" : ""}</span>`).join("");
+  $("dStoreys").innerHTML = [["site", "Site"], ...Array.from({ length: d.storeys }, (_, i) => [String(i), `Storey ${i + 1}`])]
+    .map(([v, l]) => `<button data-s="${v}" class="${v === dStorey ? "on" : ""}">${l}</button>`).join("");
+  $("dStoreys").querySelectorAll("button").forEach(b => b.onclick = () => { dStorey = b.dataset.s; loadDesign(true); });
+  $("dPlan").innerHTML = d.svg || "";
+  const w = $("dWait");
+  w.classList.toggle("on", !!d.waiting);
+  if (d.waiting) {
+    $("dWhy").textContent = `Approval ${d.waiting}: ${APPROVAL_NAMES[d.waiting]}. Approve it, change it yourself, or send it back with what to change.`;
+    $("dEdit").style.display = d.waiting === "A" ? "" : "none";
+    const c = d.core || {};
+    $("dShape").innerHTML = (cat ? cat.shapes : ["box", "hex", "octagon", "round"]).map(s => `<option${s === c.shape ? " selected" : ""}>${s}</option>`).join("");
+    $("dW").value = c.width || 9; $("dD").value = c.depth || 7; $("dN").value = c.storeys || 1;
+    $("dH").value = c.storey_height || 4; $("dFront").value = c.front || "S";
+    $("dAuto").checked = d.autopilot.includes(d.waiting);
+  }
+  const issues = (d.answer && d.answer.issues) || [];
+  $("dIssues").innerHTML = issues.map(i => `<div>⚠ ${esc(i.what)}</div>`).join("");
+}
+async function designAct(body) {
+  try { await api("/api/design/act", body); dRev = null; await loadDesign(true); }
+  catch (e) { addEvent({ kind: "error", text: e.message }); }
+}
+$("dApprove").onclick = () => designAct({ act: "approve" });
+$("dBack").onclick = () => {
+  const c = $("dComment").value.trim();
+  if (!c) { $("dComment").focus(); return; }
+  designAct({ act: "send_back", comment: c }); $("dComment").value = "";
+};
+$("dEditBtn").onclick = () => designAct({ act: "edit", changes: { shape: $("dShape").value, width: +$("dW").value, depth: +$("dD").value,
+  storeys: +$("dN").value, storey_height: +$("dH").value, front: $("dFront").value } });
+$("dAuto").onchange = () => { const a = ($("dApprovals").querySelector(".wait") || {}).textContent; if (a) designAct({ act: "autopilot", approval: a[0], on: $("dAuto").checked }); };
 
 // ---------------------------------------------------------------- preview, open, save
 function refreshPreview(force) {
@@ -2000,6 +2192,7 @@ async function poll() {
     $("usage").textContent = `${((tin + tout) / 1000).toFixed(1)}k tokens` + (pr ? ` · ≈ $${(tin * pr[0] / 1e6 + tout * pr[1] / 1e6).toFixed(2)}` : "");
     structure = st.structure;
     checkProposal(st.proposal).catch(() => {});
+    loadDesign(false);
     $("saveBtn").disabled = !st.size || running;
     if (st.size) {
       $("dims").textContent = `${st.structure}: ${st.size.join(" × ")} · ${st.blocks.toLocaleString()} blocks`;

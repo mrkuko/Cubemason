@@ -1,0 +1,325 @@
+"""The staged design model (blueprint v2): the decisions, and everything derived from them.
+
+A design is a dict of decisions (saved as JSON, "version": 2). derive() works out the geometry and checks it:
+the plot, the core's storeys and outlines, its faces (named by compass direction), supports, wall segments
+between them and their bays, slabs, beams, roof, and the issues (docs/design-staged-building.md).
+
+Decisions are anchored to the structure, not to cells: a wall decision names its storey, its face and where
+along the face it is (t, 0..1), so it finds its segment again when the building changes size.
+"""
+from __future__ import annotations
+
+import copy
+import math
+from dataclasses import dataclass, field
+
+from ..core import bay_posts
+from ..footprint import Walls, edge, shape_cells
+from ..geometry import rect_cells
+from ..styles import ROOF_SHAPES
+from . import arches
+from .rules import ARCHES, SIDES4, WALL_KINDS, Ruleset
+
+STAGES = ("brief", "massing", "parts", "structure", "floors", "outside", "doors", "windows", "furniture", "finish")
+#: approval -> (first stage, last stage) it covers
+APPROVALS = {"A": (0, 2), "B": (3, 4), "C": (5, 7), "D": (8, 8)}
+COMPASS = ("E", "SE", "S", "SW", "W", "NW", "N", "NE")
+
+
+def new_design(ruleset: str = "generic", seed: int = 0) -> dict:
+    return {"version": 2, "ruleset": ruleset, "seed": seed, "brief": {}, "site": {}, "core": {},
+            "structure": {"system": None, "spacing": None, "walls": [], "piers": [], "roof": None}, "pins": []}
+
+
+# ------------------------------------------------------------------ derived geometry
+@dataclass
+class Segment:
+    id: str
+    face: str
+    index: int
+    storey: int
+    cells: list[tuple[int, int]]           # the wall cells between its two supports, left to right
+    t: float                               # where its middle is along the face, 0..1
+    side: str                              # the compass side its cells face (N/E/S/W)
+    kind: str = "solid"
+    arch: str | None = None
+    bays: list[list[tuple[int, int]]] = field(default_factory=list)
+
+    @property
+    def width(self) -> int:
+        return len(self.cells)
+
+
+@dataclass
+class Storey:
+    index: int
+    y: int                                 # the floor level (the slab under it)
+    height: int
+    box: tuple[int, int, int, int]
+    cells: set
+    walls: Walls
+    faces: dict[str, object]               # name -> footprint.Face
+    supports: dict[tuple[int, int], str]   # cell -> kind (corner, post, pier)
+    segments: list[Segment]
+
+    @property
+    def inner(self) -> set:
+        return self.cells - self.walls.rim
+
+
+@dataclass
+class Derived:
+    plot: tuple[int, int]
+    box: tuple[int, int, int, int]
+    shape: str
+    front: str
+    storeys: list[Storey]
+    beams: dict[int, list[tuple[int, int]]]     # storey -> cells of beams under its walls (at its floor)
+    overhangs: dict[int, list[tuple[int, int]]]
+    roof: dict
+    top_y: int
+    issues: list[dict]
+    dropped: list[str]
+
+    def segment(self, sid: str) -> Segment | None:
+        for st in self.storeys:
+            for s in st.segments:
+                if s.id == sid:
+                    return s
+        return None
+
+    def segments(self) -> list[Segment]:
+        return [s for st in self.storeys for s in st.segments]
+
+
+def compass(nx: float, nz: float) -> str:
+    a = math.degrees(math.atan2(nz, nx))
+    return COMPASS[round(a / 45) % 8]
+
+
+def face_names(faces: list) -> list[str]:
+    """Compass names for the faces of an outline; numbered (F1, F2…) when two would share a name."""
+    names = [compass(*f.normal) for f in faces]
+    if len(set(names)) == len(names):
+        return names
+    start = min(range(len(faces)), key=lambda i: (abs(math.atan2(faces[i].normal[1], faces[i].normal[0]) + math.pi / 2), i))
+    return [f"F{(i - start) % len(faces) + 1}" for i in range(len(faces))]
+
+
+def _placement(core: dict, rules: Ruleset, site: dict) -> tuple[tuple[int, int], tuple[int, int, int, int]]:
+    """The plot and the core's box on it: the front faces the street with the front yard before it."""
+    w, d, front = int(core["width"]), int(core["depth"]), core.get("front", "S")
+    m, fy = rules.margin, rules.front_yard
+    bx, bz = (w, d) if front in ("N", "S") else (d, w)         # width runs along the front
+    need = {"S": (bx + 2 * m, bz + m + fy), "N": (bx + 2 * m, bz + m + fy),
+            "E": (bx + m + fy, bz + 2 * m), "W": (bx + m + fy, bz + 2 * m)}[front]
+    px, pz = site.get("plot") or need
+    px, pz = max(px, need[0]), max(pz, need[1])
+    cx, cz = (px - bx) // 2, (pz - bz) // 2
+    x1, z1 = {"S": (cx, pz - fy - bz), "N": (cx, fy), "E": (px - fy - bx, cz), "W": (fy, cz)}[front]
+    return (px, pz), (x1, z1, x1 + bx - 1, z1 + bz - 1)
+
+
+def _storey_boxes(core: dict, box: tuple[int, int, int, int]) -> list[tuple[int, int, int, int]]:
+    boxes, cur = [box], box
+    for i in range(1, int(core["storeys"])):
+        sb = (core.get("setback") or {}).get(str(i), {})
+        x1, z1, x2, z2 = cur
+        cur = (x1 + sb.get("W", 0), z1 + sb.get("N", 0), x2 - sb.get("E", 0), z2 - sb.get("S", 0))
+        boxes.append(cur)
+    return boxes
+
+
+def derive(design: dict, rules: Ruleset) -> Derived:
+    core, st_dec = design.get("core") or {}, design.get("structure") or {}
+    if not core:
+        raise ValueError("No massing yet (stage 1).")
+    issues: list[dict] = []
+
+    def issue(what: str, fix: list[str], about: str = "") -> None:
+        issues.append({"id": f"I{len(issues) + 1}", "what": what, "fix": fix, **({"about": about} if about else {})})
+
+    shape = core.get("shape", "box")
+    plot, box = _placement(core, rules, design.get("site") or {})
+    h = int(core.get("storey_height") or rules.storey_height)
+    boxes = _storey_boxes(core, box)
+    whole = shape_cells(box, shape)
+    system = st_dec.get("system") or rules.system
+    spacing = int(st_dec.get("spacing") or rules.spacing)
+
+    storeys: list[Storey] = []
+    for i, sbox in enumerate(boxes):
+        if sbox[2] - sbox[0] < 2 or sbox[3] - sbox[1] < 2:
+            issue(f"storey {i + 1} is set back to nothing", [f"set_setback({i}, …) smaller"])
+            sbox = boxes[i - 1] if i else box
+        grows = sbox[0] < box[0] or sbox[1] < box[1] or sbox[2] > box[2] or sbox[3] > box[3]
+        if shape == "box":
+            cells, walls = rect_cells(*sbox), None
+            walls = Walls.of(cells, sbox)
+        elif grows:
+            issue(f"storey {i + 1}: only a box shape can stand out over the storey below", ["use a setback ≥ 0"])
+            sbox, cells = box, whole
+            walls = Walls.of(cells, box, shape)
+        else:
+            cells = {c for c in whole if sbox[0] <= c[0] <= sbox[2] and sbox[1] <= c[1] <= sbox[3]}
+            walls = Walls.of(cells, box, shape, clip=sbox)
+        inner = cells - walls.rim
+        if inner:
+            xs, zs = [x for x, _ in inner], [z for _, z in inner]
+            if min(max(xs) - min(xs), max(zs) - min(zs)) + 1 < 2:
+                issue(f"storey {i + 1} is too narrow inside", ["set back less", "make the core wider"])
+        names = face_names(walls.faces)
+        faces = dict(zip(names, walls.faces))
+        supports: dict[tuple[int, int], str] = {}
+        segs: list[Segment] = []
+        piers = [p for p in st_dec.get("piers") or []]
+        for name, f in faces.items():
+            n = len(f.cells)
+            if n == 0:
+                continue
+            idx = {0, n - 1} if system == "walls" else set(bay_posts(n, spacing))
+            for p in piers:
+                if p["face"] == name:
+                    idx.add(max(0, min(n - 1, round(float(p["t"]) * (n - 1)))))
+            idx = sorted(idx)
+            for k in idx:
+                c = f.cells[k]
+                supports.setdefault(c, "corner" if c in walls.corners else ("post" if system == "frame" else "pier"))
+            for j, (a, b) in enumerate(zip(idx, idx[1:])):
+                run = [c for c in f.cells[a + 1:b] if c not in walls.corners]
+                if not run:
+                    continue
+                side = walls.side(*run[0]) or f.side
+                segs.append(Segment(f"{name}.{len([s for s in segs if s.face == name]) + 1}@{i}", name, j, i, run,
+                                    ((a + b) / 2) / max(1, n - 1), {"north": "N", "east": "E", "south": "S",
+                                                                     "west": "W"}[side]))
+        storeys.append(Storey(i, i * h, h, sbox, cells, walls, faces, supports, segs))
+
+    # wall decisions: each finds the nearest segment on its storey and face
+    dropped = []
+    for dec in st_dec.get("walls") or []:
+        st = storeys[dec["storey"]] if dec.get("storey", 99) < len(storeys) else None
+        cands = [s for s in (st.segments if st else []) if s.face == dec.get("face")]
+        if not cands:
+            dropped.append(f"wall {dec.get('face')} on storey {int(dec.get('storey', 0)) + 1} ({dec.get('kind')}): that face is gone")
+            continue
+        s = min(cands, key=lambda s: (abs(s.t - float(dec.get("t", .5))), s.index))
+        s.kind = dec.get("kind", "solid")
+        s.arch = dec.get("arch") if s.kind == "arcade" else None
+    for s in (s for st in storeys for s in st.segments):
+        if s.kind == "arcade":
+            s.arch = s.arch or "round"
+            s.bays = [list(s.cells)]
+        else:
+            n = max(1, math.ceil(s.width / 3))
+            cuts = [round(k * s.width / n) for k in range(n + 1)]
+            s.bays = [s.cells[cuts[k]:cuts[k + 1]] for k in range(n) if cuts[k + 1] > cuts[k]]
+
+    # spans and arches
+    tallest = max(w.height for w in rules.walkers)
+    for s in (s for st in storeys for s in st.segments):
+        if s.kind == "arcade":
+            most = rules.arches.get(s.arch, 0)
+            if s.arch not in rules.arches:
+                issue(f"{s.id}: this ruleset has no {s.arch} arch", [f"set_wall({s.id}, arcade, {a})" for a in rules.arches], s.id)
+            elif s.width > most:
+                better = [a for a, m in rules.arches.items() if m >= s.width]
+                issue(f"{s.id} is {s.width} wide: too wide for a {s.arch} arch (at most {most})",
+                      [f"add_pier({s.id})"] + [f"set_wall({s.id}, arcade, {a})" for a in better], s.id)
+            elif arches.clear_height(s.arch, s.width, h - 1) < math.ceil(tallest):
+                issue(f"{s.id}: a {s.arch} arch {s.width} wide leaves only "
+                      f"{arches.clear_height(s.arch, s.width, h - 1)} blocks to walk under in a storey of {h}",
+                      [f"set_wall({s.id}, arcade, segmental)", f"set_wall({s.id}, arcade, flat)", "a taller storey"], s.id)
+
+    # the load path: every wall of a storey stands on something
+    beams: dict[int, list] = {}
+    overhangs: dict[int, list] = {}
+    for i in range(1, len(storeys)):
+        lower, upper = storeys[i - 1], storeys[i]
+        below_seg = {c: s for s in lower.segments for c in s.cells}
+        weak: set[str] = set()
+        out_by_face: dict[str, int] = {}
+        for name, f in upper.faces.items():
+            run_beam = []
+            for c in f.cells + [None]:
+                if c is not None and c in lower.inner:
+                    run_beam.append(c)
+                    continue
+                if run_beam:
+                    beams.setdefault(i, []).extend(run_beam)
+                    if len(run_beam) > rules.beam_span:
+                        issue(f"the {name} wall of storey {i + 1} stands on a beam {len(run_beam)} long "
+                              f"(at most {rules.beam_span})", [f"set back less on storey {i + 1}",
+                                                                  "add a wall below it (a later stage)"], f"{name}@{i}")
+                    run_beam = []
+                if c is None:
+                    break
+                if c in lower.supports:
+                    continue
+                if c in below_seg:
+                    s = below_seg[c]
+                    if s.kind in ("open", "glazed") and s.width > rules.open_span and s.id not in weak:
+                        weak.add(s.id)
+                        issue(f"{s.id} is {s.kind} and {s.width} wide, under the wall of storey {i + 1} "
+                              f"(nothing carries more than {rules.open_span})",
+                              [f"add_pier({s.id})", f"set_wall({s.id}, arcade, round)", f"set_wall({s.id}, solid)"], s.id)
+                    continue
+                if c not in lower.cells:
+                    out = min(abs(c[0] - x) + abs(c[1] - z) for x, z in lower.walls.rim)
+                    out_by_face[name] = max(out_by_face.get(name, 0), out)
+                    if out <= rules.cantilever:
+                        overhangs.setdefault(i, []).append(c)
+        for name, out in out_by_face.items():
+            if out > rules.cantilever:
+                issue(f"the {name} wall of storey {i + 1} stands on nothing: up to {out} blocks out over the storey "
+                      f"below (at most {rules.cantilever})",
+                      [f"set_setback(storey={i}, side={name}, by=-{rules.cantilever})" if name in SIDES4 else
+                       f"set_setback(storey={i}) on the side that stands out, by -{rules.cantilever} or more"],
+                      f"{name}@{i}")
+
+    # the site
+    top_storey = storeys[-1]
+    roof = dict(st_dec.get("roof") or {"shape": "flat" if shape != "box" else "gable"})
+    if roof.get("shape") not in ROOF_SHAPES:
+        roof = {"shape": "flat"}
+    if shape != "box" and roof["shape"] != "flat":
+        issue(f"a {shape} core takes a flat roof only", ["set_roof(flat)"])
+        roof = {"shape": "flat"}
+    tx1, tz1, tx2, tz2 = top_storey.box
+    w, d = tx2 - tx1 + 1, tz2 - tz1 + 1
+    plate = len(storeys) * h
+    top = plate + {"gable": ((d if roof.get("ridge", "x") == "x" else w) + 1) // 2 + 1,
+                   "hipped": (min(w, d) + 1) // 2 + 1, "flat": 2,
+                   "lean_to": ((w if roof.get("slope", "S") in ("E", "W") else d) + 1) // 2}[roof["shape"]]
+    limit = (design.get("site") or {}).get("max_height")
+    if limit and top + 1 > int(limit):
+        issue(f"the building is {top + 1} high; the site allows {limit}", ["fewer storeys", "lower storeys",
+                                                                           "a flatter roof"])
+    return Derived(plot, box, shape, core.get("front", "S"), storeys, beams, overhangs, roof, top, issues, dropped)
+
+
+def summary(design: dict, d: Derived | None) -> str:
+    """The state in a few lines, by ids and relations."""
+    b, c, s = design.get("brief") or {}, design.get("core") or {}, design.get("structure") or {}
+    parts = []
+    if b:
+        parts.append(f"brief: {b.get('kind', '?')} for {b.get('for', 'its people')}, rooms "
+                     f"{', '.join(b.get('programme') or []) or '-'}, style {b.get('style', '?')}")
+    if c and d:
+        sb = {k: v for k, v in (c.get("setback") or {}).items() if v}
+        parts.append(f"core: {c.get('shape', 'box')} {c['width']} x {c['depth']}, {c['storeys']} storeys of "
+                     f"{d.storeys[0].height}, front {c.get('front', 'S')}"
+                     + (f", setbacks {sb}" if sb else "") + f"; plot {d.plot[0]} x {d.plot[1]}")
+    if d and s.get("system"):
+        for st in d.storeys:
+            kinds = {}
+            for seg in st.segments:
+                kinds.setdefault(seg.kind + (f" {seg.arch}" if seg.arch else ""), []).append(seg.id)
+            parts.append(f"storey {st.index + 1}: faces {', '.join(st.faces)}; " + "; ".join(
+                f"{k}: {', '.join(v) if len(v) <= 8 else str(len(v)) + ' segments'}" for k, v in kinds.items()))
+        parts.append(f"system {s['system']}, roof {d.roof['shape']}")
+    return "\n".join(parts) or "nothing decided yet"
+
+
+def clone(design: dict) -> dict:
+    return copy.deepcopy(design)
