@@ -35,6 +35,7 @@ from .. import streets, yard
 from ..house import house_blueprint
 from ..construct import construct
 from ..plan import FEATURE_FIELDS, MASS_FIELDS, plan_to_blueprint
+from .. import plugins
 from ..plugins import plugin_kinds, summary as plugin_summary
 from ..presets import PRESETS
 from ..rooms import ROOMS
@@ -86,6 +87,49 @@ def save_config(cfg: dict) -> None:
         os.chmod(CONFIG, 0o600)
     except OSError:
         pass
+
+
+# ------------------------------------------------------------------ plugins
+#: The plugin paths that were asked for when Studio started: from --plugin and from the settings. Plugins
+#: register tools, so ones added or removed in Settings take effect at the next start.
+STARTED_WITH: dict[str, list[str]] = {"args": [], "settings": []}
+
+
+def start_plugins(args: list[str] = ()) -> None:
+    """Load the plugins from the command line, the settings, CUBEMASON_PLUGINS and installed packages. A
+    plugin that fails is reported (console and Settings), not fatal."""
+    saved = list(load_config().get("plugins") or [])
+    STARTED_WITH.update(args=list(args), settings=saved)
+    plugins.load_plugins(extra=[(p, "--plugin") for p in args] + [(p, "settings") for p in saved], strict=False)
+
+
+def plugin_state() -> dict:
+    """What Settings shows: what is loaded and from where, what failed, the saved paths, and whether a
+    restart is needed for the saved list to take effect."""
+    saved = list(load_config().get("plugins") or [])
+    return {"plugins": plugin_summary(), "kinds": [k.describe() for k in plugin_kinds().values()],
+            "errors": dict(plugins.ERRORS), "saved": saved, "args": STARTED_WITH["args"],
+            "env": plugins.env_specs(), "restart": saved != STARTED_WITH["settings"]}
+
+
+def change_plugins(body: dict) -> dict:
+    """Add a plugin path to the settings ({"add": path}) or remove one ({"remove": path})."""
+    cfg = load_config()
+    saved = list(cfg.get("plugins") or [])
+    if body.get("add") is not None:
+        spec = str(body["add"]).strip().strip('"')
+        problem = plugins.check_spec(spec)
+        if problem:
+            raise ValueError(f"Not a plugin: {problem}")
+        if spec not in saved:
+            saved.append(spec)
+    elif body.get("remove") is not None:
+        saved = [s for s in saved if s != body["remove"]]
+    else:
+        raise ValueError("Say what to do: add or remove.")
+    cfg["plugins"] = saved
+    save_config(cfg)
+    return plugin_state()
 
 
 def public_config(cfg: dict) -> dict:
@@ -308,8 +352,7 @@ class Handler(BaseHTTPRequestHandler):
                 "street": [{"name": n, "description": st.description} for n, st in STREET_STYLES.items()],
             })
         if url.path == "/api/plugins":
-            return self._json({"plugins": plugin_summary(),
-                               "kinds": [k.describe() for k in plugin_kinds().values()]})
+            return self._json(plugin_state())
         if url.path == "/api/blueprint":
             name = q.get("name") or AGENT.current or ""
             bp = tools.BLUEPRINTS.get(name)
@@ -365,6 +408,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(save_current())
             if path == "/api/open":
                 return self._json(open_file(body.get("name", "")))
+            if path == "/api/plugins":
+                return self._json(change_plugins(body))
             if path == "/api/config":
                 cfg = load_config()
                 for k in ("provider", "preset", "model", "base_url", "effort", "vision", "max_steps"):
@@ -414,7 +459,11 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Cubemason Studio: build Minecraft structures from Cubemason's parts.")
     ap.add_argument("--port", type=int, default=8790)
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--plugin", action="append", default=[], metavar="PATH",
+                    help="a plugin to load: a package folder, a .py file or a module name (repeatable); "
+                         "plugins can also be added in Settings")
     a = ap.parse_args()
+    start_plugins(a.plugin)
     install()
     try:
         httpd = StudioServer(("127.0.0.1", a.port), Handler)
@@ -425,7 +474,9 @@ def main() -> None:
     print(f"Cubemason Studio {__version__} at {url}  (Ctrl+C to stop)")
     print(f"Saves into {server.WORKSPACE}")
     for p in plugin_summary():
-        print(f"Plugin {p['name']}: {', '.join(p['kinds'] or p['tools']) or 'styles only'}")
+        print(f"Plugin {p['name']} ({p['via']}): {', '.join(p['kinds'] or p['tools']) or 'styles only'}")
+    for spec, err in plugins.ERRORS.items():
+        print(f"Plugin not loaded: {err}")
     if not a.no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:

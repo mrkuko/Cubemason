@@ -286,11 +286,22 @@ def register(cm):
     cm.instructions("For an obelisk use `obelisk`.")
 ```
 
-Cubemason loads plugins from the `CUBEMASON_PLUGINS` environment variable (paths to a package folder or a
-`.py` file, or module names; several separated like `PATH`) and from installed packages that declare an
-entry point in the group `cubemason.plugins`. From a script: `cubemason.plugins.load_plugins([path])`. A
-kind's fields are `name: type` or `name: (type, default, choices, help)`. A plugin that fails to load stops
-the start with an error naming it.
+A plugin is named by the path of its package folder or `.py` file, or by a module name. Cubemason loads it
+from any of these:
+
+| Where | How |
+|---|---|
+| Command line | `cubemason-studio --plugin PATH`, `cubemason --plugin PATH` (repeat for several) |
+| Studio's Settings | **Plugins**: add or remove a path; saved in `~/.cubemason/studio.json`, loaded at the next start |
+| Environment | `CUBEMASON_PLUGINS`, several separated like `PATH` |
+| Installed packages | an entry point in the group `cubemason.plugins` |
+| A script | `cubemason.plugins.load_plugins([path])` |
+
+Studio's Settings show every loaded plugin, where it was named and what it adds. A plugin that fails to
+load is listed there with its error, and Studio starts without it. The MCP server stops with an error that
+names the plugin.
+
+A kind's fields are `name: type` or `name: (type, default, choices, help)`.
 
 ## Project layout
 

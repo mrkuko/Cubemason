@@ -174,6 +174,13 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
 .dlg h2 { margin: 0; font-size: 17px; }
 .hint { font-size: 12px; color: var(--dim); }
 .hint a { color: var(--accent); }
+.plugs { display: flex; flex-direction: column; gap: 6px; }
+.plug { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; padding: 6px 8px;
+  border: 1px solid var(--line, #3334); border-radius: 6px; }
+.plug > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.plug small { display: block; color: var(--dim); }
+.plug.bad small { color: var(--err); }
+#plugMsg.err { color: var(--err); }
 @media (max-width: 900px) {
   main { grid-template-columns: 1fr; grid-template-rows: 55vh 1fr; }
   #side { border-right: 0; border-bottom: 1px solid var(--line); order: 2; }
@@ -474,6 +481,15 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
     <label>Step limit per message
       <input id="maxSteps" type="number" min="5" max="1000">
     </label>
+    <h2>Plugins</h2>
+    <div class="hint">A plugin adds a project's own buildings, styles and AI notes: a folder with
+      <code>__init__.py</code>, a <code>.py</code> file, or an installed module.</div>
+    <div id="plugList" class="plugs"></div>
+    <div class="row">
+      <input id="plugPath" placeholder="H:\path\to\my_plugin" spellcheck="false" style="flex:1">
+      <button type="button" id="plugAdd">Add</button>
+    </div>
+    <div class="hint" id="plugMsg"></div>
     <div class="hint">Saved only on this computer (~/.cubemason/studio.json); a key is sent only to the provider above.</div>
     <div class="row" style="justify-content:flex-end">
       <button value="cancel" formnovalidate>Cancel</button>
@@ -551,7 +567,41 @@ function syncProvider(changed) {
     (pre.keyUrl ? `Get a key: <a href="${pre.keyUrl}" target="_blank" rel="noopener">${new URL(pre.keyUrl).host}</a>` : "");
 }
 $("provider").addEventListener("change", () => syncProvider(true));
-$("settingsBtn").onclick = () => { fillSettings(); $("settings").showModal(); };
+$("settingsBtn").onclick = () => { fillSettings(); loadPlugins(); $("settings").showModal(); };
+
+// plugins: what is loaded (and from where), what failed, and the paths saved here
+function showPlugins(st) {
+  const rows = [];
+  const loaded = new Set();
+  for (const p of st.plugins) {
+    loaded.add(p.source);
+    const what = [...p.kinds, ...p.tools.filter(t => !p.kinds.includes(t))].join(", ") || "";
+    const styles = p.styles.length ? `styles: ${p.styles.join(", ")}` : "";
+    const saved = st.saved.includes(p.source);
+    rows.push(`<div class="plug"><div><b>${esc(p.name)}</b> · ${esc(p.via)}<small>${esc(p.source)}</small>` +
+      `<small>${esc([what, styles].filter(Boolean).join(" · ") || "adds instructions only")}</small></div>` +
+      (saved ? `<button type="button" data-rm="${esc(p.source)}">Remove</button>` : "") + `</div>`);
+  }
+  for (const [spec, err] of Object.entries(st.errors)) {
+    loaded.add(spec);
+    rows.push(`<div class="plug bad"><div><b>not loaded</b><small>${esc(err)}</small></div>` +
+      (st.saved.includes(spec) ? `<button type="button" data-rm="${esc(spec)}">Remove</button>` : "") + `</div>`);
+  }
+  for (const spec of st.saved.filter(s => !loaded.has(s)))
+    rows.push(`<div class="plug"><div><b>saved</b> · loads at the next start<small>${esc(spec)}</small></div>` +
+      `<button type="button" data-rm="${esc(spec)}">Remove</button></div>`);
+  $("plugList").innerHTML = rows.join("") || `<div class="hint">No plugins.</div>`;
+  $("plugList").querySelectorAll("[data-rm]").forEach(b => b.onclick = () => changePlugins({ remove: b.dataset.rm }));
+  $("plugMsg").className = "hint";
+  $("plugMsg").textContent = st.restart ? "Restart Studio (Ctrl+C, then start it again) to apply the change." : "";
+}
+async function loadPlugins() { try { showPlugins(await api("/api/plugins")); } catch (e) { /* older server */ } }
+async function changePlugins(body) {
+  try { showPlugins(await api("/api/plugins", body)); if (body.add) $("plugPath").value = ""; }
+  catch (e) { $("plugMsg").className = "hint err"; $("plugMsg").textContent = e.message; }
+}
+$("plugAdd").onclick = () => { const v = $("plugPath").value.trim(); if (v) changePlugins({ add: v }); };
+$("plugPath").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("plugAdd").click(); } });
 $("saveSettings").onclick = async (e) => {
   e.preventDefault();
   const p = $("provider").value;

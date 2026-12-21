@@ -136,3 +136,70 @@ def test_the_environment_variable_loads_plugins_into_the_mcp_server(kit):
     out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120)
     assert out.returncode == 0, out.stderr
     assert out.stdout.split() == ["True", "True"]
+
+
+# ------------------------------------------------------------------ where plugins are named
+@pytest.fixture
+def studio_config(tmp_path, monkeypatch):
+    from cubemason.studio import app
+    monkeypatch.setattr(app, "CONFIG_DIR", tmp_path / "cfg")
+    monkeypatch.setattr(app, "CONFIG", tmp_path / "cfg" / "studio.json")
+    monkeypatch.setattr(app, "OLD_CONFIG", tmp_path / "none.json")
+    monkeypatch.delenv(plugins.ENV, raising=False)
+    monkeypatch.setattr(app, "STARTED_WITH", {"args": [], "settings": []})
+    return app
+
+
+def test_check_spec_names_what_is_wrong(tmp_path):
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "bare").mkdir()
+    (tmp_path / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "notes.txt").write_text("", encoding="utf-8")
+    assert plugins.check_spec(str(tmp_path / "pkg")) is None
+    assert "__init__.py" in plugins.check_spec(str(tmp_path / "bare"))
+    assert ".py" in plugins.check_spec(str(tmp_path / "notes.txt"))
+    assert "does not exist" in plugins.check_spec(str(tmp_path / "gone"))
+    assert plugins.check_spec("json") is None                       # an importable module
+    assert "no file" in plugins.check_spec("surely_no_such_module_here")
+
+
+def test_settings_save_plugins_and_say_a_restart_is_needed(kit, studio_config):
+    app = studio_config
+    with pytest.raises(ValueError, match="Not a plugin"):
+        app.change_plugins({"add": str(kit / "missing")})
+    st = app.change_plugins({"add": f'"{kit}"'})                    # quotes from a copied path are dropped
+    assert st["saved"] == [str(kit)] and st["restart"]
+    assert app.load_config()["plugins"] == [str(kit)]
+    app.start_plugins()                                             # the next start loads it from the settings
+    st = app.plugin_state()
+    assert not st["restart"] and [(p["name"], p["via"]) for p in st["plugins"]] == [("Test kit", "settings")]
+    st = app.change_plugins({"remove": str(kit)})
+    assert st["saved"] == [] and st["restart"]
+
+
+def test_a_broken_saved_plugin_does_not_stop_studio(kit, tmp_path, studio_config):
+    app = studio_config
+    bad = tmp_path / "bad.py"
+    bad.write_text("def register(cm):\n    raise RuntimeError('boom')\n", encoding="utf-8")
+    app.save_config({"plugins": [str(bad), str(kit)]})
+    app.start_plugins()
+    st = app.plugin_state()
+    assert [p["name"] for p in st["plugins"]] == ["Test kit"]
+    assert "boom" in st["errors"][str(bad)]
+
+
+def test_the_plugin_argument(kit, studio_config):
+    app = studio_config
+    app.start_plugins([str(kit)])
+    assert [p["via"] for p in app.plugin_state()["plugins"]] == ["--plugin"]
+    from cubemason.server import make_server
+    plugins._reset_for_tests()
+    import asyncio
+    names = [t.name for t in asyncio.run(make_server([str(kit)]).list_tools())]
+    assert "obelisk" in names
+
+
+def test_the_mcp_server_takes_the_plugin_argument(kit):
+    out = subprocess.run([sys.executable, "-m", "cubemason.server", "--help"], capture_output=True, text=True,
+                         timeout=60)
+    assert out.returncode == 0 and "--plugin" in out.stdout

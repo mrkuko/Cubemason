@@ -14,11 +14,12 @@ A plugin is a Python module or package with a `register(cm)` function:
         '''A watchtower as a new structure ... (the docstring is what the AI reads)'''
         s = Structure((9, height + 4, 9), DATA_VERSIONS["26.3"])
         ...
-        return cm_piece(name, s, {"size": list(s.size)})   # from cubemason.plugins import piece
+        return piece(name, s, {"size": list(s.size)})   # from cubemason.plugins import piece
 
-Cubemason finds plugins in two places:
-- CUBEMASON_PLUGINS: paths to .py files or package folders, or importable module names, separated by
-  os.pathsep (";" on Windows, ":" elsewhere);
+Cubemason finds plugins in these places (each names a .py file, a package folder, or an importable module):
+- the command line: `cubemason --plugin PATH` / `cubemason-studio --plugin PATH` (repeatable);
+- Cubemason Studio's settings (saved in ~/.cubemason/studio.json, "plugins");
+- CUBEMASON_PLUGINS: several separated by os.pathsep (";" on Windows, ":" elsewhere);
 - installed packages that declare an entry point in the group "cubemason.plugins".
 
 Tools take the structure name first and return JSON text, like Cubemason's own: `piece()` makes a built
@@ -78,6 +79,7 @@ class Plugin:
     kinds: dict[str, Kind] = field(default_factory=dict)
     instructions: list[str] = field(default_factory=list)
     styles: list[str] = field(default_factory=list)
+    via: str = ""                      # where it was named: CUBEMASON_PLUGINS, an argument, settings, installed
 
 
 class Context:
@@ -125,6 +127,8 @@ class Context:
 
 #: Loaded plugins by name.
 PLUGINS: dict[str, Plugin] = {}
+#: Plugins that failed to load in a lenient load: spec -> the error.
+ERRORS: dict[str, str] = {}
 _loaded = False
 
 
@@ -179,38 +183,86 @@ def _register(mod, name: str, source: str, folder: Path | None) -> Plugin:
     return plugin
 
 
-def load_plugins(specs: list[str] | None = None, entry_points_too: bool = True) -> list[str]:
-    """Load the plugins named in CUBEMASON_PLUGINS (or `specs`) and the installed ones, once. Returns the
-    names of all loaded plugins. A plugin that fails to load stops with an error naming it."""
+def env_specs() -> list[str]:
+    """The plugins named in CUBEMASON_PLUGINS."""
+    return [s.strip() for s in os.environ.get(ENV, "").split(os.pathsep) if s.strip()]
+
+
+def check_spec(spec: str) -> str | None:
+    """Why `spec` can't be a plugin (no such file or folder, a folder without __init__.py, no such module),
+    or None if it looks loadable. Nothing is imported."""
+    spec = spec.strip()
+    if not spec:
+        return "empty"
+    p = Path(spec).expanduser()
+    if p.exists():
+        if p.is_dir() and not (p / "__init__.py").exists():
+            return f"{p} is a folder without __init__.py"
+        if p.is_file() and p.suffix != ".py":
+            return f"{p} is not a .py file"
+        return None
+    if any(ch in spec for ch in "/\\:") or spec.endswith(".py"):       # a path, not a module name
+        return f"{spec} does not exist"
+    try:
+        found = importlib.util.find_spec(spec)
+    except (ImportError, ValueError):
+        found = None
+    return None if found else f"no file, folder or installed module {spec!r}"
+
+
+def _load_one(spec: str, via: str) -> None:
+    if any(p.source == spec for p in PLUGINS.values()):
+        return
+    before = set(sys.modules)
+    try:
+        mod, folder = _import_path(spec)
+        plugin = _register(mod, Path(spec).stem if Path(spec).exists() else spec.rsplit(".", 1)[-1], spec, folder)
+        plugin.via = via
+    except Exception as e:
+        for m in set(sys.modules) - before:       # so a fixed plugin is read again next time
+            if m.startswith("cubemason_plugin_"):
+                del sys.modules[m]
+        raise RuntimeError(f"Cubemason plugin {spec!r} failed to load: {type(e).__name__}: {e}") from e
+
+
+def load_plugins(specs: list[str] | None = None, entry_points_too: bool = True, *,
+                 extra: list[tuple[str, str]] = (), strict: bool = True) -> list[str]:
+    """Load plugins, once each. With `specs`: just those. Without: CUBEMASON_PLUGINS, then `extra`
+    ([(spec, where it came from)], e.g. a command-line argument or Studio's settings), then the installed
+    ones (entry points). Returns the names of all loaded plugins.
+
+    strict: a plugin that fails stops with an error naming it; otherwise the error is kept in ERRORS (spec ->
+    message) and the rest still load, so a bad saved path can't stop an app from starting."""
     global _loaded
-    if specs is None:
-        if _loaded:
-            return list(PLUGINS)
-        specs = [s.strip() for s in os.environ.get(ENV, "").split(os.pathsep) if s.strip()]
-    else:
+    if specs is not None:
+        todo = [(s, "script") for s in specs]
         entry_points_too = False
-    for spec in specs:
-        if any(p.source == spec for p in PLUGINS.values()):
-            continue
-        before = set(sys.modules)
+    elif _loaded and not extra:
+        return list(PLUGINS)
+    else:
+        todo = [(s, ENV) for s in env_specs()] + list(extra)
+    for spec, via in todo:
         try:
-            mod, folder = _import_path(spec)
-            _register(mod, Path(spec).stem if Path(spec).exists() else spec.rsplit(".", 1)[-1], spec, folder)
-        except Exception as e:
-            for m in set(sys.modules) - before:       # so a fixed plugin is read again next time
-                if m.startswith("cubemason_plugin_"):
-                    del sys.modules[m]
-            raise RuntimeError(f"Cubemason plugin {spec!r} failed to load: {type(e).__name__}: {e}") from e
+            _load_one(spec, via)
+            ERRORS.pop(spec, None)
+        except RuntimeError as e:
+            if strict:
+                raise
+            ERRORS[spec] = str(e)
     if entry_points_too:
         for ep in entry_points(group=GROUP):
-            if any(p.source == f"entry point {ep.value}" for p in PLUGINS.values()):
+            source = f"entry point {ep.value}"
+            if any(p.source == source for p in PLUGINS.values()):
                 continue
             try:
                 mod = ep.load()
                 f = getattr(mod, "__file__", None)
-                _register(mod, ep.name, f"entry point {ep.value}", Path(f).parent if f else None)
+                _register(mod, ep.name, source, Path(f).parent if f else None).via = "installed"
             except Exception as e:
-                raise RuntimeError(f"Cubemason plugin {ep.name!r} failed to load: {type(e).__name__}: {e}") from e
+                msg = f"Cubemason plugin {ep.name!r} failed to load: {type(e).__name__}: {e}"
+                if strict:
+                    raise RuntimeError(msg) from e
+                ERRORS[source] = msg
     _loaded = True
     from . import tools
     tools.refresh_types()            # styles a plugin added show up in the tools' style choices
@@ -236,7 +288,7 @@ def plugin_instructions() -> str:
 
 def summary() -> list[dict]:
     """What each loaded plugin added, for list_plugins and Studio."""
-    return [{"name": p.name, "source": p.source, "tools": [f.__name__ for f in p.tools],
+    return [{"name": p.name, "source": p.source, "via": p.via, "tools": [f.__name__ for f in p.tools],
              "kinds": list(p.kinds), "styles": p.styles} for p in PLUGINS.values()]
 
 
@@ -245,4 +297,5 @@ def _reset_for_tests() -> None:
     for mod in [m for m in sys.modules if m.startswith("cubemason_plugin_")]:
         sys.modules.pop(mod, None)
     PLUGINS.clear()
+    ERRORS.clear()
     _loaded = False

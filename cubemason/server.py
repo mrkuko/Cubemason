@@ -1,9 +1,11 @@
 """Cubemason as an MCP server: all of minecraft-structure-mcp's tools (new_structure, fill, render,
 save_structure...) plus Cubemason's building parts (house, storey, roof, window, door, chimney, furnish).
 
-    claude mcp add cubemason -- /path/to/cubemason/.venv/bin/cubemason
+    claude mcp add cubemason -- /path/to/cubemason/.venv/bin/cubemason [--plugin /path/to/plugin]
 """
 from __future__ import annotations
+
+import argparse
 
 from mcp.server.mcpserver import MCPServer
 from mcstructure_mcp import server as base
@@ -29,8 +31,10 @@ def base_tool_names() -> list[str]:
     return names or [n for n in TOOL_NAMES if n != "build_script"] + ["list_structures"]
 
 
-def make_server() -> MCPServer:
-    load_plugins()
+def make_server(plugins: list[str] = ()) -> MCPServer:
+    """The server with Cubemason's tools, the base tools, and the tools of every plugin: those in `plugins`
+    (paths or module names), in CUBEMASON_PLUGINS, and installed ones."""
+    load_plugins(extra=[(p, "--plugin") for p in plugins])
     extra = plugin_instructions()
     mcp = MCPServer("cubemason", instructions=INSTRUCTIONS + ("\n\n" + extra if extra else ""))
     for fn in [*tools.TOOLS, *plugin_tools()]:
@@ -41,7 +45,11 @@ def make_server() -> MCPServer:
 
 
 def main() -> None:
-    make_server().run()
+    ap = argparse.ArgumentParser(description="Cubemason as an MCP server (stdio).")
+    ap.add_argument("--plugin", action="append", default=[], metavar="PATH",
+                    help="a plugin to load: a package folder, a .py file or a module name (repeatable)")
+    a = ap.parse_args()
+    make_server(a.plugin).run()
 
 
 if __name__ == "__main__":
