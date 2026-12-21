@@ -153,6 +153,14 @@ def build(design: dict, d: Derived, minecraft_version: str = "26.3", partitions:
             c.put(x, y, z, "air")
         for x, y, z, b in v.blocks:
             c.put(x, y, z, b)
+    # furniture and lamps, into the free space of their rooms
+    from ..rooms import place
+    for p in getattr(d, "furniture", ()):
+        if p.error or not p.pieces:
+            continue
+        sto = d.storeys[p.storey]
+        room = d.room(p.room)
+        place(c, p.pieces, sto.y, st, inside=room.cells if room else None, ceiling_y=sto.y + sto.height)
     return s
 
 

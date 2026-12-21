@@ -1,11 +1,12 @@
 # Staged building design: a structural model and a steering program for the AI
 
-Status: milestones 1-3 are built (`cubemason/design/`): the model with stable names; stages 0, 1, 3, 4, 6
-and 7 (massing; structure with arcades, beams and the load-path checks; rooms, partitions, stairs of every
+Status: milestones 1-4 are built (`cubemason/design/`): the model with stable names; stages 0, 1, 3, 4, 6,
+7 and 8 (massing; structure with arcades, beams and the load-path checks; rooms, partitions, stairs of every
 kind, ladders, atria, chimneys, each keeping its room walkable and its landings and headroom clear; the
-entrance, doors and windows); reachability per walker checked on the built blocks, up the storeys and in
-from the street; the session with approvals A-C, saving and replay; the AI tools and Studio's staged design
-mode. Still to come: live tool schemas (milestone 6), stages 2, 5 and 8.
+entrance, doors and windows; furniture by room and wall, with walkways, windows and light kept); reachability
+per walker checked on the built blocks, up the storeys and in from the street; the session with approvals
+A-D, saving and replay; the AI tools and Studio's staged design mode. Still to come: live tool schemas
+(milestone 6), stages 2 and 5.
 
 ## Why
 
@@ -124,6 +125,23 @@ its bay or reports that its bay is gone. Nothing needs to be snapped by guessing
 | 9 | **Finish** | approve | `construct()`, the export | the summary of every stage's issues; the export fits the site's limits |
 
 The AI can go **back** to any stage. Stages after it are derived again, keeping what was pinned.
+
+### Furniture and life (stage 8), as built
+
+- A room's furniture is a list of items: a piece (or a set: `table_set`, `long_table`, `counter_row`), where it
+  goes (`wall`, optionally which wall; `corner`; `middle`) and its id (`F3`). The list's order is the order
+  along the walls, starting at the wall farthest from the way in. `furnish(room)` takes the ruleset's pieces
+  for the room's type (`Ruleset.furnishings`, else Cubemason's room types); `add_piece`, `move_piece`,
+  `remove_piece` change single pieces; a refused piece comes back with the places it would fit.
+- The program refuses a place that would put a piece on a stair, a landing or the cell inside a door, a tall
+  piece in front of a window, cut a door or landing off from the rest of the room (for a walker as wide as
+  the widest), leave a piece nobody can reach, or wall off a corner of the floor. The suggestion's pieces
+  that find no place are left out with a note; the designer's own become issues.
+- Light: block light is worked out through the room (lanterns, lit ovens, a plugin's glowing blocks; full
+  blocks stop it). With lamps on `auto` the program hangs lamps where they light the most dark floor until no
+  cell a monster could spawn on has block light 0; `set_lamps(room, none)` leaves it to the designer, and
+  dark floor is an issue (and drawn on the plan).
+- Every room must be furnished or cleared before approval D.
 
 ### Stairs, ladders and chimneys (stage 4)
 

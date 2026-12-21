@@ -34,6 +34,12 @@ def _text(x: float, y: float, s: str, size: float, fill: str = INK, anchor: str 
             f'{escape(s)}</text>')
 
 
+def _short(piece: str) -> str:
+    """Two letters for a piece on the plan (bed: Bd, table_set: Ts)."""
+    words = piece.split("_")
+    return (words[0][0].upper() + (words[1][0] if len(words) > 1 else words[0][1:2])) if piece else "?"
+
+
 def svg(d: Derived, storey: int | None = None, title: str = "") -> str:
     """The site plan (storey None: every storey's outline, the ground storey's walls) or one storey's plan."""
     px, pz = d.plot
@@ -102,6 +108,28 @@ def svg(d: Derived, storey: int | None = None, title: str = "") -> str:
                     zs = [z for _, z in dr.cells]
                     out.append(_text((min(xs) + max(xs) + 1) / 2, (min(zs) + max(zs) + 1) / 2,
                                      "IN" if dr.kind == "entrance" else dr.id, .4, HOT))
+        if storey is not None:                    # furniture, lamps and dark floor on a storey's plan
+            for p in getattr(d, "furniture", ()):
+                if p.storey != st.index or p.error:
+                    continue
+                for pc in p.pieces:
+                    if pc["type"] == "rug":
+                        out.append(f'<rect x="{pc["x"]}" y="{pc["z"]}" width="{pc["w"]}" height="{pc["d"]}" '
+                                   f'fill="#c0705a" fill-opacity=".35"/>')
+                    elif pc["type"] == "lamp":
+                        out.append(f'<circle cx="{pc["x"] + .5}" cy="{pc["z"] + .5}" r=".22" fill="{HOT}"/>')
+                if p.cells:
+                    out.append(f'<path d="{_cells_path(p.cells)}" fill="#c8a46e" fill-opacity=".85" '
+                               f'stroke="{PAPER}" stroke-width=".06"/>')
+                    xs = [x for x, _ in p.cells]
+                    zs = [z for _, z in p.cells]
+                    out.append(_text((min(xs) + max(xs) + 1) / 2, (min(zs) + max(zs) + 1) / 2,
+                                     _short(p.piece), .38, PAPER))
+            for rid, cells in getattr(d, "dark", {}).items():
+                if d.room(rid) and d.room(rid).storey == st.index:
+                    for x, z in cells:
+                        out.append(f'<path d="M{x + .3},{z + .3}l.4,.4M{x + .7},{z + .3}l-.4,.4" stroke="#ff6b6b" '
+                                   f'stroke-width=".08"/>')
         for x, z in d.beams.get(st.index, []):
             out.append(f'<rect x="{x + .3}" y="{z + .3}" width=".4" height=".4" fill="none" stroke="{HOT}" '
                        f'stroke-width=".06" stroke-dasharray=".1 .08"/>')

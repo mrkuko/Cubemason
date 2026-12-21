@@ -157,6 +157,10 @@ def test_the_whole_way_to_a_finished_house():
     out = s.call("next_stage")
     assert s.waiting == "C", out
     s.call("approve", {"approval": "C"}, by="person")
+    assert s.stage == 8
+    s.call("accept_suggestion")
+    s.call("next_stage")
+    s.call("approve", {"approval": "D"}, by="person")
     out = s.call("finish")
     assert "built 't'" in out["changed"][0]
     struct = base.STRUCTURES["t"]
@@ -178,3 +182,35 @@ def test_stage_6_and_7_tools_and_plan(tmp_path, monkeypatch):
     assert "D1" in out["changed"][0] or "error" in out
     svg = plan.svg(s.derived, 0)
     assert ">IN<" in svg
+
+
+def test_the_entrance_keeps_off_a_partition_that_meets_the_front():
+    """A 13 x 9 ground floor split dining | kitchen / storage: the partition meets the front wall in the
+    middle of its segment. The entrance moves beside it and the doors reach every room."""
+    s = Session("t")
+    s.call("accept_suggestion")
+    s.call("next_stage")
+    s.call("set_massing", {"width": 13, "depth": 9, "storeys": 1})
+    s.call("next_stage")
+    s.call("next_stage")
+    s.call("approve", {"approval": "A"}, by="person")
+    s.call("accept_suggestion")
+    s.call("next_stage")
+    s.call("set_rooms", {"storey": 0, "rooms": ["dining", "kitchen", "storage"]})
+    s.call("next_stage")
+    s.call("approve", {"approval": "B"}, by="person")
+    for _ in range(4):
+        s.call("accept_suggestion")
+    d = s.derived
+    ent = next(x for x in d.doors if x.kind == "entrance")
+    behind = {(x, z - 1) for x, z in ent.cells}                          # the front is S
+    assert not behind & d.partitions[0] and not ent.error
+    assert not s.open_issues(), s.open_issues()
+
+
+def test_a_window_is_one_piece_of_neighbouring_cells():
+    s = at_stage(7)
+    s.call("fill_windows", {"rule": "every_bay"})
+    for w in s.derived.windows:
+        for (ax, az), (bx, bz) in zip(w.cells, w.cells[1:]):
+            assert abs(ax - bx) + abs(az - bz) == 1, w

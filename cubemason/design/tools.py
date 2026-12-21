@@ -254,6 +254,45 @@ def design_remove_window(bay: str) -> str:
     return _do("remove_window", bay=bay)
 
 
+Spot = Literal["wall", "corner", "middle"]
+
+
+def design_furnish(room: str, type: str = "") -> str:
+    """Stage 8. Furnish a room with the pieces its type gets (type: another room type to furnish it as).
+    Lamps are hung until no floor is dark. Pieces that find no place are listed as left out. Returns the
+    pieces with their ids (F1…)."""
+    return _do("furnish", room=room, type=type)
+
+
+def design_add_piece(room: str, piece: str, at: Spot = "wall", wall: Side | None = None, colour: str = "",
+                     of: str = "") -> str:
+    """Stage 8. One piece in a room: at a wall (any, or the one named), in a corner or in the middle. Pieces:
+    bed, chest, barrel, barrels, bookshelf, furnace, smoker, workbench, table, chair, lectern, anvil, tub,
+    plant, flowers, lamp, rug (colour)… and sets: table_set (a table with two chairs), long_table, counter_row
+    (of: the counter piece). If it does not fit, the answer lists where it would."""
+    return _do("add_piece", room=room, piece=piece, at=at, wall=wall or "", colour=colour, of=of)
+
+
+def design_move_piece(id: str, at: Spot = "wall", wall: Side | None = None) -> str:
+    """Stage 8. Move a piece (F3) to a wall (any, or the one named), a corner or the middle of its room."""
+    return _do("move_piece", id=id, at=at, wall=wall or "")
+
+
+def design_remove_piece(id: str) -> str:
+    """Stage 8. Take a piece (F3) out."""
+    return _do("remove_piece", id=id)
+
+
+def design_clear_room(room: str) -> str:
+    """Stage 8. No furniture in a room (it still gets lamps)."""
+    return _do("clear_room", room=room)
+
+
+def design_set_lamps(room: str, lamps: Literal["auto", "none"] = "auto") -> str:
+    """Stage 8. auto: lamps are hung until no floor is dark; none: only the lamps added with add_piece."""
+    return _do("set_lamps", room=room, lamps=lamps)
+
+
 def design_finish() -> str:
     """The last stage: build it as the open structure (then render or save it)."""
     return _do("finish")
@@ -287,5 +326,6 @@ TOOLS = [design_start, design_status, design_suggest, design_accept_suggestion, 
          design_add_pier, design_set_roof, design_set_rooms, design_add_partition, design_remove_partition,
          design_set_room, design_add_stairs, design_add_ladder, design_add_atrium, design_add_chimney,
          design_remove_vertical, design_set_entrance, design_add_door, design_remove_door, design_fill_windows,
-         design_add_window, design_remove_window, design_finish, design_plan, design_render]
+         design_add_window, design_remove_window, design_furnish, design_add_piece, design_move_piece,
+         design_remove_piece, design_clear_room, design_set_lamps, design_finish, design_plan, design_render]
 MUTATING = {f.__name__ for f in TOOLS} - {"design_status", "design_suggest", "design_plan", "design_render"}

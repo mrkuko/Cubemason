@@ -91,11 +91,17 @@ def derive_openings(design: dict, rules, d, issue) -> None:
             if seg.kind in ("arcade", "open"):
                 d.doors.append(Door("entrance", "entrance", seg.storey, list(seg.cells), seg.side, False, height))
             else:
-                cells = _centre(seg.cells, width)
+                # it opens into a room: not where a partition or a stair meets the wall
+                inside = _blocked_inside(d, seg.storey) | d.partitions.get(seg.storey, set())
+                ok = {c for c in seg.cells if not _behind(c, seg.side, inside)}
+                cells = _run_in(seg.cells, ok, width)
                 leaf = leaf_ok and width <= 2 and height <= 2
                 door = Door("entrance", "entrance", seg.storey, cells, seg.side, leaf, height)
                 if cells is None:
-                    door.cells, door.error = [], f"{seg.id} is {seg.width} wide: too narrow for an entrance {width} wide"
+                    door.cells = []
+                    door.error = (f"{seg.id} is {seg.width} wide: too narrow for an entrance {width} wide"
+                                  if seg.width < width else
+                                  f"{seg.id}: a partition or a stair is behind it where an entrance {width} wide would go")
                 elif height > st.height - 1:
                     door.error = f"an entrance {height} high does not fit a storey of {st.height}"
                 d.doors.append(door)
@@ -155,9 +161,9 @@ def derive_openings(design: dict, rules, d, issue) -> None:
                     continue
                 if not wanted and not (it and it.get("action") == "add"):
                     continue
-                ok = [c for c in bay if (st.index, c) not in door_cells and not _behind(c, seg.side, blocked | part)]
+                ok = {c for c in bay if (st.index, c) not in door_cells and not _behind(c, seg.side, blocked | part)}
                 width = int((it or {}).get("width") or (1 if len(bay) <= 3 else 2))   # a narrow bay, a narrow window
-                cells = _centre(ok, width) if len(ok) == len(bay) else _centre(ok, min(width, len(ok)))
+                cells = next((r for w in range(width, 0, -1) if (r := _run_in(bay, ok, w))), None)
                 if not cells:
                     if it and it.get("action") == "add":
                         issue(f"window {bid}: the bay is taken by a door, a stair or a partition", [f"remove_window({bid})"],
@@ -191,6 +197,19 @@ def _centre(cells: list, width: int) -> list | None:
         return None
     start = (len(cells) - width) // 2
     return cells[start:start + width]
+
+
+def _run_in(cells: list, ok: set, width: int) -> list | None:
+    """`width` neighbouring cells of `cells` (in order along the wall), all of them ok, nearest the middle."""
+    if width <= 0:
+        return None
+    n, best = len(cells), None
+    for s in range(n - width + 1):
+        if all(c in ok for c in cells[s:s + width]):
+            off = abs(s + (width - 1) / 2 - (n - 1) / 2)
+            if best is None or off < best[0]:
+                best = (off, s)
+    return None if best is None else cells[best[1]:best[1] + width]
 
 
 def _behind(cell, side: str, inside: set) -> bool:

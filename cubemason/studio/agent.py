@@ -30,6 +30,9 @@ make the design decisions; the session works out the geometry, checks it and tel
 - Stage 6 (doors): design_set_entrance in a segment of the front, then design_add_door between rooms until
   every room can be reached (an issue names the rooms a door could join).
 - Stage 7 (windows): design_fill_windows, then add or remove single windows by bay (S.1@0.b2).
+- Stage 8 (furniture): design_furnish each room (or design_accept_suggestion), then change single pieces by
+  id (F3): design_add_piece, design_move_piece (to a wall, a corner or the middle), design_remove_piece.
+  Doors, landings and windows stay clear by themselves; lamps are hung until no floor is dark.
 - When an answer says an approval is waiting, stop calling tools and say in one or two lines what you
   propose. The person approves it, edits it or sends it back; you then get a message to continue.
 - If an answer has person_said, that is the person's comment on your proposal: change what it asks, then

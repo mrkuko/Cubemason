@@ -19,7 +19,7 @@ from .model import APPROVALS, STAGES, Derived, clone, derive, new_design, stair_
 from .rules import ARCHES, SIDES4, SYSTEMS, WALL_KINDS, get_ruleset
 
 #: stages the current milestone has tools for; the others are passed through with a note
-READY = {0, 1, 2, 3, 4, 6, 7, 9}
+READY = {0, 1, 2, 3, 4, 6, 7, 8, 9}
 UI_TOOLS = {"approve", "send_back", "edit_massing", "set_autopilot"}       # the person's, not the AI's
 LOOK_TOOLS = {"status", "plan", "render"}
 
@@ -154,6 +154,9 @@ class Session:
             4: "set_rooms per storey (or add_partition / set_room), then a way up from every storey but the top: "
                "add_stairs (room, wall, kind), add_ladder or add_atrium; add_chimney for a fireplace; or "
                "accept_suggestion. Fix the issues, then next_stage.",
+            8: "furnish each room (the ruleset's pieces for its type; lamps are added until no floor is dark), then "
+               "add_piece / move_piece / remove_piece by id (F3) to change it; or accept_suggestion. Doors, "
+               "landings and windows stay clear by themselves. Then next_stage.",
             9: "finish builds it.",
         }
         return hints.get(self.stage, "next_stage.")
@@ -655,6 +658,147 @@ class Session:
     def t_remove_window(self, bay: str) -> list[str]:
         return self._window_item(bay, "skip")
 
+    # ---- stage 8: furniture and life
+    def _furniture(self) -> dict:
+        return self.design.setdefault("furniture", {})
+
+    def _next_piece_id(self) -> str:
+        nums = [int(it["id"][1:]) for e in self._furniture().values() for it in e.get("items") or []
+                if it["id"][1:].isdigit()]
+        return f"F{max(nums, default=0) + 1}"
+
+    def _placed(self, pid: str):
+        return next((p for p in self.derived.furniture if p.id == pid), None)
+
+    def _item(self, pid: str) -> tuple[str, dict]:
+        for rid, e in self._furniture().items():
+            for it in e.get("items") or []:
+                if it["id"] == pid:
+                    return rid, it
+        ids = [it["id"] for e in self._furniture().values() for it in e.get("items") or []]
+        raise Refused(f"no piece {pid!r}" + (" (a lamp the program added: set_lamps(room, none) to hang your own)"
+                                              if ".L" in pid else ""), ids[:40])
+
+    def _where_it_fits(self, rid: str, item: dict) -> list[str]:
+        """Other places a piece would fit in its room (for a refusal's options)."""
+        out = []
+        tries = [("wall", s) for s in SIDES4] + [("corner", None), ("middle", None)]
+        for at, wall in tries:
+            trial = clone(self.design)
+            e = trial["furniture"][rid]
+            for it in e["items"]:
+                if it["id"] == item["id"]:
+                    it.pop("wall", None)
+                    it["at"] = at
+                    if wall:
+                        it["wall"] = wall
+            p = next((x for x in derive(trial, self.rules).furniture if x.id == item["id"]), None)
+            if p is not None and not p.error:
+                out.append(f"move_piece({item['id']}, at={at}" + (f", wall={wall}" if wall else "") + ")")
+        return out
+
+    def t_furnish(self, room: str, type: str = "") -> list[str]:
+        """Furnish a room with the ruleset's pieces for its type (or for `type`), replacing what it had."""
+        from .interior import template_items
+        self._at(8)
+        r = self._room(room)
+        kind = type or r.type
+        if kind not in ROOM_TYPES and kind != "none":
+            raise Refused(f"unknown room type {kind!r}", sorted(ROOM_TYPES))
+        items = []
+        f = self._furniture()
+        f[r.id] = {"items": [], "lamps": (f.get(r.id) or {}).get("lamps", "auto")}
+        for it in template_items(kind, self.rules):
+            it.update(id=self._next_piece_id(), auto=True)
+            f[r.id]["items"].append(it)
+            items.append(it)
+        self._changed()
+        ps = [p for p in self.derived.furniture if p.room == r.id]
+        placed = [p for p in ps if not p.error and not p.id.startswith(r.id + ".L")]
+        left = [p for p in ps if p.error]
+        lamps = len(ps) - len(placed) - len(left)
+        return [f"{r.id}: furnished as {kind}: " + (", ".join(f"{p.id} {p.piece}" for p in placed) or "nothing") +
+                (f"; left out (no place): {', '.join(p.id + ' ' + p.piece for p in left)}" if left else "") +
+                f"; {lamps} lamp{'s' * (lamps != 1)}"]
+
+    def t_clear_room(self, room: str) -> list[str]:
+        """No furniture in a room (lamps still, if they are on auto)."""
+        self._at(8)
+        r = self._room(room)
+        f = self._furniture()
+        f[r.id] = {"items": [], "lamps": (f.get(r.id) or {}).get("lamps", "auto")}
+        self._changed()
+        return [f"{r.id}: no furniture"]
+
+    def t_add_piece(self, room: str, piece: str, at: str = "wall", wall: str = "", colour: str = "",
+                    of: str = "") -> list[str]:
+        """A piece in a room: at a wall (any, or `wall` N/E/S/W), in a corner or in the middle."""
+        from .. import furniture
+        from .interior import AT, SETS, piece_names
+        self._at(8)
+        r = self._room(room)
+        if piece not in furniture.PIECES and piece not in SETS:
+            raise Refused(f"unknown piece {piece!r}", piece_names())
+        if at not in AT:
+            raise Refused(f"at: {', '.join(AT)}", list(AT))
+        if wall and wall not in SIDES4:
+            raise Refused("wall: the room's side", list(SIDES4))
+        f = self._furniture()
+        e = f.setdefault(r.id, {"items": [], "lamps": "auto"})
+        it = {"id": self._next_piece_id(), "piece": piece, "at": at, **({"wall": wall} if wall else {}),
+              **({"colour": colour} if colour else {}), **({"of": of} if of else {})}
+        e["items"].append(it)
+        self._changed()
+        p = self._placed(it["id"])
+        if p is None or p.error:
+            why = p.error if p else "it was not placed"
+            options = self._where_it_fits(r.id, it)
+            e["items"].pop()
+            self._changed()
+            raise Refused(f"{piece} in {r.id}: {why}", options + [f"remove_piece(F…) to make room"])
+        return [f"{it['id']}: {piece} in {r.id}" + (f" against its {wall} wall" if wall else f" ({at})")]
+
+    def t_move_piece(self, id: str, at: str = "wall", wall: str = "") -> list[str]:
+        from .interior import AT
+        self._at(8)
+        rid, it = self._item(id)
+        if at not in AT:
+            raise Refused(f"at: {', '.join(AT)}", list(AT))
+        if wall and wall not in SIDES4:
+            raise Refused("wall: the room's side", list(SIDES4))
+        old = dict(it)
+        it["at"] = at
+        it.pop("wall", None)
+        if wall:
+            it["wall"] = wall
+        it.pop("auto", None)                               # the designer's own now: report it if it cannot go
+        self._changed()
+        p = self._placed(id)
+        if p is None or p.error:
+            why = p.error if p else "it was not placed"
+            it.clear()
+            it.update(old)
+            self._changed()
+            raise Refused(f"{id} ({it['piece']}): {why}", self._where_it_fits(rid, it))
+        return [f"{id}: {it['piece']} in {rid}" + (f" against its {wall} wall" if wall else f" ({at})")]
+
+    def t_remove_piece(self, id: str) -> list[str]:
+        self._at(8)
+        rid, it = self._item(id)
+        self._furniture()[rid]["items"].remove(it)
+        self._changed()
+        return [f"removed {id} ({it['piece']}) from {rid}"]
+
+    def t_set_lamps(self, room: str, lamps: str = "auto") -> list[str]:
+        """auto: the program hangs lamps until no floor is dark; none: only the lamps you add."""
+        self._at(8)
+        r = self._room(room)
+        if lamps not in ("auto", "none"):
+            raise Refused("lamps: auto or none", ["auto", "none"])
+        self._furniture().setdefault(r.id, {"items": []})["lamps"] = lamps
+        self._changed()
+        return [f"{r.id}: lamps {lamps}"]
+
     def t_finish(self) -> list[str]:
         self._at(9)
         from mcstructure_mcp import server as base
@@ -771,6 +915,14 @@ class Session:
                             done.add(r.id)
         elif self.stage == 7 and not (self.design.get("windows") or {}).get("rule"):
             add("a window in every bay", "fill_windows", rule="every_bay")
+        elif self.stage == 8:
+            d = self.derived
+            done = self.design.get("furniture") or {}
+            for rs in d.rooms.values():
+                for rm in sorted(rs.values(), key=lambda x: x.id):
+                    if rm.id not in done and f"furniture{rm.id}" not in pins:
+                        add(f"{rm.id}: furnished as a {rm.type}" if rm.type != "none" else f"{rm.id}: lamps only",
+                            "furnish", room=rm.id)
         elif self.stage == 3:
             st = self.design["structure"]
             if not st.get("system") and "supports" not in pins:

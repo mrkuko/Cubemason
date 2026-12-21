@@ -218,8 +218,10 @@ room) and the program works out the geometry, checks it (does every wall stand o
 arch fit?) and says what to do next. The design is in
 [docs/design-staged-building.md](docs/design-staged-building.md); the code in
 [cubemason/design/](cubemason/design/). In Studio: the AI tab's **Staged design** switch. So far: the
-massing (any shape, storeys, setbacks and jetties) and the structure (walls, frames or piers, arcades with
-round, pointed, segmental or flat arches, beams, roofs), with approvals A and B.
+massing (any shape, storeys, setbacks and jetties), the structure (walls, frames or piers, arcades with
+round, pointed, segmental or flat arches, beams, roofs), rooms with stairs, ladders and chimneys, the
+entrance, doors and windows, and furniture with lamps that leave no floor dark, with approvals A to D.
+Nested parts, the plot, balconies and terraces come next.
 
 ### Streets and street furniture
 

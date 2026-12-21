@@ -31,7 +31,8 @@ COMPASS = ("E", "SE", "S", "SW", "W", "NW", "N", "NE")
 def new_design(ruleset: str = "generic", seed: int = 0) -> dict:
     return {"version": 2, "ruleset": ruleset, "seed": seed, "brief": {}, "site": {}, "core": {},
             "structure": {"system": None, "spacing": None, "walls": [], "piers": [], "roof": None},
-            "floors": {}, "vertical": [], "entrance": None, "doors": [], "windows": {}, "pins": []}
+            "floors": {}, "vertical": [], "entrance": None, "doors": [], "windows": {}, "furniture": {},
+            "pins": []}
 
 
 # ------------------------------------------------------------------ derived geometry
@@ -88,6 +89,8 @@ class Derived:
     verticals: list[Vertical] = field(default_factory=list)
     doors: list = field(default_factory=list)
     windows: list = field(default_factory=list)
+    furniture: list = field(default_factory=list)        # interior.Placed
+    dark: dict = field(default_factory=dict)             # room id -> floor cells left dark
 
     def room(self, rid: str) -> Room | None:
         for rooms in self.rooms.values():
@@ -317,6 +320,8 @@ def derive(design: dict, rules: Ruleset) -> Derived:
     derive_openings(design, rules, d, issue)
     if not design.get("entrance"):
         issue("no entrance yet", ["set_entrance(a segment of the front)"], "entrance", 6)
+    from .interior import derive_furniture
+    derive_furniture(design, rules, d, issue, get_style((design.get("brief") or {}).get("style") or rules.style))
     return d
 
 
@@ -442,6 +447,18 @@ def summary(design: dict, d: Derived | None) -> str:
             where = f"{v.room} {v.wall} wall"
             parts.append(f"{v.id}: {v.kind} in {where}" + (" (does not fit)" if v.error else
                          "" if v.kind == "chimney" else f", storey {v.storey + 1} to {v.storey + 2}"))
+    if d and d.furniture:
+        by_room: dict[str, list] = {}
+        for p in d.furniture:
+            by_room.setdefault(p.room, []).append(p)
+        for rid, ps in sorted(by_room.items()):
+            shown = [f"{p.id} {p.piece}" + (f" {p.wall}" if p.wall else f" {p.at}" if p.at != "wall" else "")
+                     for p in ps if not p.error and not p.id.startswith(rid + ".L")]
+            left = [f"{p.id} {p.piece}" for p in ps if p.error]
+            lamps = sum(1 for p in ps if p.id.startswith(rid + ".L"))
+            parts.append(f"{rid} furniture: " + (", ".join(shown) or "none") +
+                         (f"; left out (no place): {', '.join(left)}" if left else "") +
+                         (f"; {lamps} lamp{'s' * (lamps > 1)}" if lamps else ""))
     return "\n".join(parts) or "nothing decided yet"
 
 
