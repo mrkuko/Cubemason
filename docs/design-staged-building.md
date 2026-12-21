@@ -1,10 +1,11 @@
 # Staged building design: a structural model and a steering program for the AI
 
-Status: milestones 1 and 2 are built (`cubemason/design/`): the model with stable names; stages 0, 1, 3
-and 4 (massing; structure with arcades, beams and the load-path checks; rooms, partitions, stairs of every
-kind, ladders, atria, chimneys); reachability per walker checked on the built blocks; the session with
-approvals A and B, saving and replay; the AI tools and Studio's staged design mode. Still to come: live
-tool schemas (milestone 6), stages 2 and 5-8.
+Status: milestones 1-3 are built (`cubemason/design/`): the model with stable names; stages 0, 1, 3, 4, 6
+and 7 (massing; structure with arcades, beams and the load-path checks; rooms, partitions, stairs of every
+kind, ladders, atria, chimneys, each keeping its room walkable and its landings and headroom clear; the
+entrance, doors and windows); reachability per walker checked on the built blocks, up the storeys and in
+from the street; the session with approvals A-C, saving and replay; the AI tools and Studio's staged design
+mode. Still to come: live tool schemas (milestone 6), stages 2, 5 and 8.
 
 ## Why
 

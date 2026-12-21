@@ -55,7 +55,11 @@ def build(design: dict, d: Derived, minecraft_version: str = "26.3", partitions:
     c = Canvas(s, seed)
     kinds = [st.ground_walls] + [st.upper_walls] * (len(d.storeys) - 1)
     parts.cell_foundation(c, d.storeys[0].cells, 0, st)
-    _front_path(c, d, st.path)
+    entrance = next((dr for dr in d.doors if dr.kind == "entrance" and dr.cells and not dr.error), None)
+    if entrance is None:
+        _front_path(c, d, st.path)
+    else:
+        _door_path(c, d, entrance, st.path)
     for i, sto in enumerate(d.storeys):
         y, h, kind = sto.y, sto.height, kinds[i]
         if i:
@@ -122,6 +126,25 @@ def build(design: dict, d: Derived, minecraft_version: str = "26.3", partitions:
         parts.hipped(c, tx1, tz1, tx2, tz2, plate, st)
     else:
         parts.lean_to(c, tx1, tz1, tx2, tz2, plate, SIDE_WORD.get(d.roof.get("slope", "S"), "south"), st)
+    # doors and windows
+    for dr in d.doors:
+        if dr.error or not dr.cells:
+            continue
+        y = d.storeys[dr.storey].y
+        if dr.kind == "entrance" and d.storeys[dr.storey].segments and all(
+                c in {x for s in d.storeys[dr.storey].segments if s.kind in ("arcade", "open") for x in s.cells}
+                for c in dr.cells):
+            continue                                    # an arcade is its own way in
+        _door(c, dr, y, st, partitions)
+    for w in d.windows:
+        y = d.storeys[w.storey].y
+        if w.straight:
+            parts.window(c, w.cells[0][0], y + 2, w.cells[0][1], SIDE_WORD[w.side], st, width=len(w.cells),
+                         height=w.height, glass=w.glass)
+        else:
+            for x, z in w.cells:
+                parts.window(c, x, y + 2, z, SIDE_WORD[w.side], st, height=w.height, shutters=False, sill=False,
+                             glass=w.glass)
     # stairs, ladders, atria and chimneys: their holes first, then their blocks (through the roof too)
     for v in d.verticals:
         if v.error:
@@ -154,3 +177,48 @@ def massing(design: dict, d: Derived, minecraft_version: str = "26.3") -> Struct
         for x, z in sto.cells:
             c.put(x, sto.y + sto.height, z, "light_gray_concrete")
     return s
+
+
+def _door(c: Canvas, dr, y: int, st: Style, partitions: bool) -> None:
+    """A door's blocks: leaves (with a frame; inside, without a hood or a lantern) or an open doorway."""
+    from .floors import OPP
+    if dr.kind == "door" and not partitions:
+        return
+    first = dr.cells[0]
+    outward = SIDE_WORD[dr.side]
+    if dr.leaf and len(dr.cells) <= 2:
+        inside = dr.kind == "door"
+        # parts.door wants the left cell as seen from outside: the cells run left to right on outer walls;
+        # in a partition they are sorted west-east / north-south, which is left to right seen from the side
+        # the door's `side` points to only for S and W; turn them for N and E
+        cells = dr.cells if dr.side in ("S", "W") or dr.kind != "door" else list(reversed(dr.cells))
+        parts.door(c, cells[0][0], y + 1, cells[0][1], outward, st, frame=not inside, hood=not inside,
+                   lantern=not inside, path=0, width=len(cells))
+    else:
+        for x, z in dr.cells:
+            for yy in range(y + 1, y + 1 + dr.height):
+                c.put(x, yy, z, "air")
+        if dr.kind != "door":
+            ax = [(x, z) for x, z in dr.cells]
+            lo, hi = ax[0], ax[-1]
+            step = (hi[0] - lo[0], hi[1] - lo[1])
+            n = max(1, len(ax) - 1)
+            ux, uz = (step[0] // n, step[1] // n) if len(ax) > 1 else ((0, 1) if dr.side in "EW" else (1, 0))
+            trim = st.beam or st.accent or st.corner or f"{st.log}[axis=y]"
+            for x, z in ((lo[0] - ux, lo[1] - uz), (hi[0] + ux, hi[1] + uz)):
+                for yy in range(y + 1, y + 2 + dr.height):
+                    c.put(x, yy, z, trim)
+            for x, z in ax:
+                c.put(x, y + 1 + dr.height, z, trim)
+
+
+def _door_path(c: Canvas, d: Derived, dr, block: str) -> None:
+    """The path from the entrance straight out to the plot's edge."""
+    from .floors import VEC
+    dx, dz = VEC[dr.side]
+    px, pz = d.plot
+    for x, z in dr.cells:
+        k = 1
+        while 0 <= x + dx * k < px and 0 <= z + dz * k < pz:
+            c.put(x + dx * k, 0, z + dz * k, block)
+            k += 1

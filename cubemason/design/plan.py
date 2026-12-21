@@ -88,6 +88,20 @@ def svg(d: Derived, storey: int | None = None, title: str = "") -> str:
                     xs, zs = [x for x, _ in cells], [z for _, z in cells]
                     label = v.id + ("" if v.kind == "chimney" else (" ↓" if arriving else " ↑"))
                     out.append(_text((min(xs) + max(xs) + 1) / 2, (min(zs) + max(zs) + 1) / 2, label, .5, col))
+        if storey is not None:                    # doors and windows on a storey's plan
+            for w in d.windows:
+                if w.storey == st.index:
+                    for x, z in w.cells:
+                        out.append(f'<rect x="{x + .1}" y="{z + .1}" width=".8" height=".8" fill="#8fd8ff"/>')
+            for dr in d.doors:
+                if dr.storey == st.index and dr.cells and not dr.error:
+                    for x, z in dr.cells:
+                        out.append(f'<rect x="{x}" y="{z}" width="1" height="1" fill="{PAPER}" stroke="{HOT}" '
+                                   f'stroke-width=".08"/>')
+                    xs = [x for x, _ in dr.cells]
+                    zs = [z for _, z in dr.cells]
+                    out.append(_text((min(xs) + max(xs) + 1) / 2, (min(zs) + max(zs) + 1) / 2,
+                                     "IN" if dr.kind == "entrance" else dr.id, .4, HOT))
         for x, z in d.beams.get(st.index, []):
             out.append(f'<rect x="{x + .3}" y="{z + .3}" width=".4" height=".4" fill="none" stroke="{HOT}" '
                        f'stroke-width=".06" stroke-dasharray=".1 .08"/>')

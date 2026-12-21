@@ -117,6 +117,9 @@ class Vertical:
     holes: list[tuple[int, int, int]] = field(default_factory=list)          # cells to cut (x, y, z)
     keep: set = field(default_factory=set)       # (x, z) floor cells it takes or keeps clear on its storey
     keep_above: set = field(default_factory=set)  # … on the storey above
+    lo: tuple | None = None                       # where you step on, on its storey
+    hi: tuple | None = None                       # where you step off, on the storey above
+    arrive: list = field(default_factory=list)    # cells on the storey above that must stay clear (top step, landing)
     error: str | None = None
 
 
@@ -192,6 +195,7 @@ def place(kind: str, vid: str, room: Room, wall: str, y: int, h: int, width: int
                     v.blocks = [(x, yy, z, f"ladder[facing={face},waterlogged=false]") for yy in range(y + 1, y + h + 1)]
                     v.holes = [(x, y + h, z)]
                     v.keep, v.keep_above = {(x, z), front}, {(x, z)} | ({front} if front in upper_inner else set())
+                    v.lo, v.hi = front, front
                     return v
                 # a chimney: a fireplace at the foot, the flue up through everything above
                 face = SIDE[OPP[wall]]
@@ -229,6 +233,9 @@ def place(kind: str, vid: str, room: Room, wall: str, y: int, h: int, width: int
             v.blocks, v.holes = blocks, holes
             v.keep = square
             v.keep_above = {(cx + a, cz + b) for a, b in ring[1:]} | {(cx, cz)}
+            v.lo, v.hi = (cx + ring[0][0], cz + ring[0][1]), (cx + land[0], cz + land[1])
+            top = ring[rise % 8]
+            v.arrive = [(cx + top[0], cz + top[1]), v.hi]
             return v
         v.error = f"no 3 x 3 space in {room.id} for a spiral stair (by its {wall} side)"
         return v
@@ -259,6 +266,8 @@ def place(kind: str, vid: str, room: Room, wall: str, y: int, h: int, width: int
             v.blocks, v.holes = blocks, holes
             v.keep = cells | {landing_lo}
             v.keep_above = {landing_hi} | {c for c, (k, _) in steps if k == rise}
+            v.lo, v.hi = landing_lo, landing_hi
+            v.arrive = [c for c, (k, _) in steps if k == rise] + [landing_hi]
             return v
     v.error = (f"a {kind} stair needs about {_length(kind, rise)} blocks along the {wall} wall of {room.id} "
                f"(and room for the landing above); it does not fit")

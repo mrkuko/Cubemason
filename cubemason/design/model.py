@@ -31,7 +31,7 @@ COMPASS = ("E", "SE", "S", "SW", "W", "NW", "N", "NE")
 def new_design(ruleset: str = "generic", seed: int = 0) -> dict:
     return {"version": 2, "ruleset": ruleset, "seed": seed, "brief": {}, "site": {}, "core": {},
             "structure": {"system": None, "spacing": None, "walls": [], "piers": [], "roof": None},
-            "floors": {}, "vertical": [], "pins": []}
+            "floors": {}, "vertical": [], "entrance": None, "doors": [], "windows": {}, "pins": []}
 
 
 # ------------------------------------------------------------------ derived geometry
@@ -86,6 +86,8 @@ class Derived:
     rooms: dict[int, dict[str, Room]] = field(default_factory=dict)
     partitions: dict[int, set] = field(default_factory=dict)
     verticals: list[Vertical] = field(default_factory=list)
+    doors: list = field(default_factory=list)
+    windows: list = field(default_factory=list)
 
     def room(self, rid: str) -> Room | None:
         for rooms in self.rooms.values():
@@ -311,6 +313,10 @@ def derive(design: dict, rules: Ruleset) -> Derived:
                                                                            "a flatter roof"])
     d = Derived(plot, box, shape, core.get("front", "S"), storeys, beams, overhangs, roof, top, issues, dropped)
     _floors(design, rules, d, issue)
+    from .openings import derive_openings
+    derive_openings(design, rules, d, issue)
+    if not design.get("entrance"):
+        issue("no entrance yet", ["set_entrance(a segment of the front)"], "entrance", 6)
     return d
 
 
@@ -351,6 +357,7 @@ def _floors(design: dict, rules: Ruleset, d: Derived, issue) -> None:
                                                           "move or remove a partition", "a bigger storey"], r.id, 4)
     style = get_style((design.get("brief") or {}).get("style") or rules.style)
     taken = {st.index: set(d.partitions[st.index]) for st in d.storeys}
+    floor_plan = _Walkable(d, max(math.ceil(w.height - 1e-9) for w in rules.walkers))
     for spec in design.get("vertical") or []:
         room = d.room(spec.get("room", ""))
         if room is None:
@@ -364,11 +371,17 @@ def _floors(design: dict, rules: Ruleset, d: Derived, issue) -> None:
                   [f"remove_vertical({spec['id']})"], spec["id"], 4)
             continue
         width = int(spec.get("width") or stair_width(rules))
+        walls_above = d.partitions.get(i + 1, set())       # it must not arrive inside a wall upstairs
         v = place(spec["kind"], spec["id"], room, spec["wall"], st.y, st.height, width,
-                  above.cells if above else set(), above.inner if above else set(), taken[i],
+                  (above.cells - walls_above) if above else set(), (above.inner - walls_above) if above else set(),
+                  taken[i],
                   style.roof_trim, style.chimney if spec["kind"] == "chimney" else style.floor, d.top_y,
                   float(spec.get("r", 2)))
         v.width = width
+        if not v.error:
+            problem = floor_plan.add(v)
+            if problem:
+                v.error = problem
         d.verticals.append(v)
         if v.error:
             issue(f"{spec['id']}: {v.error}", [f"another wall of {room.id}", "another kind", "a bigger room",
@@ -415,6 +428,16 @@ def summary(design: dict, d: Derived | None) -> str:
                 parts.append(f"storey {st.index + 1} rooms: " + ", ".join(
                     f"{r.id} {r.type} {r.extent()[2] - r.extent()[0] + 1}x{r.extent()[3] - r.extent()[1] + 1}"
                     for r in sorted(rooms.values(), key=lambda r: r.id)))
+        for dr in d.doors:
+            parts.append(f"{dr.id}: " + (f"entrance in {dr.side} wall" if dr.kind == "entrance" else
+                         f"door {' to '.join(dr.rooms)}" + (" to the outside" if dr.kind == "outside" else ""))
+                         + (f", {len(dr.cells)} wide" if dr.cells else "") + (" (open)" if not dr.leaf else "")
+                         + (" (does not fit)" if dr.error else ""))
+        if d.windows:
+            per = {}
+            for w in d.windows:
+                per[w.storey] = per.get(w.storey, 0) + 1
+            parts.append("windows: " + ", ".join(f"storey {k + 1}: {v}" for k, v in sorted(per.items())))
         for v in d.verticals:
             where = f"{v.room} {v.wall} wall"
             parts.append(f"{v.id}: {v.kind} in {where}" + (" (does not fit)" if v.error else
@@ -424,3 +447,109 @@ def summary(design: dict, d: Derived | None) -> str:
 
 def clone(design: dict) -> dict:
     return copy.deepcopy(design)
+
+
+def _connected(cells: set) -> bool:
+    """Whether a set of floor cells is one piece (neighbours sideways)."""
+    start = next(iter(cells))
+    seen, todo = {start}, [start]
+    while todo:
+        x, z = todo.pop()
+        for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+            if n in cells and n not in seen:
+                seen.add(n)
+                todo.append(n)
+    return len(seen) == len(cells)
+
+
+class _Walkable:
+    """The floor that stays walkable on each storey as stairs, ladders and chimneys are added: every room must
+    stay one piece and keep every landing on it (a stair must not wall off another's landing)."""
+
+    def __init__(self, d: Derived, headroom: int = 2):
+        self.d = d
+        self.headroom = headroom
+        self.solid: dict[tuple, str] = {}                  # blocks placed so far -> whose
+        self.clear: dict[tuple, str] = {}                  # the room each needs to walk through -> whose
+        self.blocked = {st.index: set() for st in d.storeys}     # something at foot or head height
+        self.no_floor = {st.index: set() for st in d.storeys}    # its floor is cut away
+        self.landings: dict[int, list] = {st.index: [] for st in d.storeys}
+
+    def _effects(self, v: Vertical):
+        blocked = {i: set() for i in self.blocked}
+        no_floor = {i: set() for i in self.no_floor}
+        for x, y, z, _ in v.blocks:
+            for st in self.d.storeys:
+                if y in (st.y + 1, st.y + 2):
+                    blocked[st.index].add((x, z))
+        for x, y, z in v.holes:
+            for st in self.d.storeys:
+                if y == st.y:
+                    no_floor[st.index].add((x, z))
+        lands = {i: [] for i in self.landings}
+        if v.lo is not None:
+            lands[v.storey].append((v.lo, v.id))
+        if v.storey + 1 in lands:
+            for c in (v.arrive or ([v.hi] if v.hi is not None else [])):
+                lands[v.storey + 1].append((c, v.id))
+        return blocked, no_floor, lands
+
+    def _volumes(self, v: Vertical) -> tuple[set, set]:
+        """Its blocks, and the space above its steps, platforms and landings a walker needs."""
+        if v.kind in ("atrium",):
+            return set(), set()
+        solid = {(x, y, z) for x, y, z, b in v.blocks if not b.startswith("ladder")}
+        clear = set()
+        if v.kind == "chimney":
+            return solid, clear
+        H = self.headroom
+        st = self.d.storeys[v.storey]
+        tops: dict = {}
+        for x, y, z, b in v.blocks:
+            if b.startswith("ladder"):
+                clear |= {(x, yy, z) for yy in range(y, y + H + 1)}
+                continue
+            if v.kind == "spiral" and "stairs" not in b:
+                continue                                    # the column in the middle
+            tops[(x, z)] = max(tops.get((x, z), -1), y)
+        for (x, z), top in tops.items():
+            clear |= {(x, yy, z) for yy in range(top + 1, top + 1 + H)}
+        if v.lo is not None:
+            clear |= {(v.lo[0], yy, v.lo[1]) for yy in range(st.y + 1, st.y + 1 + H)}
+        if v.hi is not None and v.storey + 1 < len(self.d.storeys):
+            up = self.d.storeys[v.storey + 1]
+            clear |= {(v.hi[0], yy, v.hi[1]) for yy in range(up.y + 1, up.y + 1 + H)}
+        return solid, clear - solid
+
+    def add(self, v: Vertical) -> str | None:
+        solid, clear = self._volumes(v)
+        hit = next((self.clear[p] for p in solid if p in self.clear), None)
+        if hit:
+            return f"it would stand in the way of {hit} (no headroom over its steps); another wall or kind"
+        hit = next((self.solid[p] for p in clear if p in self.solid), None)
+        if hit:
+            return f"{hit} stands in its way (no headroom over its steps); another wall or kind"
+        blocked, no_floor, lands = self._effects(v)
+        for st in self.d.storeys:
+            i = st.index
+            b, nf = self.blocked[i] | blocked[i], self.no_floor[i] | no_floor[i]
+            ls = self.landings[i] + lands[i]
+            walls = self.d.partitions.get(i, set())
+            for r in self.d.rooms.get(i, {}).values():
+                walk = r.cells - walls - b - nf
+                here = [(c, vid) for c, vid in ls if c in r.cells]
+                for c, vid in here:
+                    if c not in walk:
+                        return (f"it would block {'its own' if vid == v.id else vid + chr(39) + 's'} landing in {r.id}"
+                                f" (storey {i + 1}); another wall or kind")
+                if walk and not _connected(walk):
+                    return f"it would cut {r.id} (storey {i + 1}) in two; another wall, a more compact kind or a bigger room"
+        for p in solid:
+            self.solid[p] = v.id
+        for p in clear:
+            self.clear[p] = v.id
+        for i in self.blocked:
+            self.blocked[i] |= blocked[i]
+            self.no_floor[i] |= no_floor[i]
+            self.landings[i] += lands[i]
+        return None

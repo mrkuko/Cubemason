@@ -14,11 +14,12 @@ from ..footprint import SHAPES
 from ..styles import ROOF_SHAPES, STYLES
 from ..rooms import ROOMS
 from .floors import ROOM_MIN, VERTICAL_KINDS, auto_splits
+from .openings import RULES as WINDOW_RULES, anchor_of
 from .model import APPROVALS, STAGES, Derived, clone, derive, new_design, stair_width, summary, usable
 from .rules import ARCHES, SIDES4, SYSTEMS, WALL_KINDS, get_ruleset
 
 #: stages the current milestone has tools for; the others are passed through with a note
-READY = {0, 1, 2, 3, 4, 9}
+READY = {0, 1, 2, 3, 4, 6, 7, 9}
 UI_TOOLS = {"approve", "send_back", "edit_massing", "set_autopilot"}       # the person's, not the AI's
 LOOK_TOOLS = {"status", "plan", "render"}
 
@@ -63,10 +64,12 @@ class Session:
     def _reach(self, d: Derived) -> None:
         """Stage 4's check on the blocks: every walker gets from the ground storey to every storey (through
         the rooms as if they had doors: those come at stage 6)."""
-        if len(d.storeys) < 2 or any(i["stage"] == 4 and i.get("about", "").startswith("storey") for i in d.issues):
-            return
         from .build import build
         from .reach import reachable
+        if self.stage >= 6 and self.design.get("entrance"):
+            self._access(d)
+        if len(d.storeys) < 2 or any(i["stage"] == 4 and i.get("about", "").startswith("storey") for i in d.issues):
+            return
         s = build(self.design, d, partitions=False)
         for w in self.rules.walkers:
             starts = [(x, 1, z) for x, z in d.storeys[0].inner]
@@ -88,6 +91,47 @@ class Session:
         d = self.derived
         return [i for i in (d.issues if d else []) if i.get("stage", 1) <= self.stage]
 
+    def _access(self, d: Derived) -> None:
+        """Stage 6's check on the blocks: from the street, through the entrance and the doors, every walker
+        reaches every room."""
+        from .build import build
+        from .floors import VEC
+        from .reach import reachable
+        ent = next((x for x in d.doors if x.kind == "entrance" and x.cells and not x.error), None)
+        if ent is None:
+            return
+        s = build(self.design, d)
+        dx, dz = VEC[ent.side]
+        starts = [(x + dx * k, 1, z + dz * k) for x, z in ent.cells for k in (2, 3)]
+        for w in self.rules.walkers:
+            seen = reachable(s, w, starts)
+            for st in d.storeys:
+                for r in d.rooms.get(st.index, {}).values():
+                    if any((x, st.y + 1, z) in seen for x, z in r.cells):
+                        continue
+                    nbrs = self.neighbours(r.id)
+                    d.issues.append({"id": f"I{len(d.issues) + 1}", "stage": 6, "about": r.id,
+                                     "what": f"the {w.name} cannot get into {r.id} ({r.type}, storey {st.index + 1})",
+                                     "fix": [f"add_door({r.id}, {n})" for n in nbrs] +
+                                            ([f"add_door({r.id}, outside)"] if st.index == 0 else [])})
+
+    def neighbours(self, rid: str) -> list[str]:
+        """Rooms that share a partition with this one (where a door could go)."""
+        d = self.derived if self._derived_rev == self.rev else self._derived
+        r = d.room(rid) if d else None
+        if r is None:
+            return []
+        part = d.partitions.get(r.storey, set())
+        out = []
+        for o in d.rooms.get(r.storey, {}).values():
+            if o.id == rid:
+                continue
+            for (x, z) in part:
+                if any((x - a, z - b) in r.cells and (x + a, z + b) in o.cells for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                    out.append(o.id)
+                    break
+        return out
+
     def _changed(self) -> None:
         self.rev += 1
 
@@ -103,6 +147,10 @@ class Session:
             2: "Wings, towers and the plot come in a later version: next_stage.",
             3: "set_supports (system), set_wall per segment (solid, arcade with an arch, open, glazed), add_pier, "
                "set_roof; or accept_suggestion. Fix the issues, then next_stage.",
+            6: "set_entrance (a segment of the front: it faces the street), then add_door between rooms (and "
+               "add_door(room, outside)) until every room can be reached; or accept_suggestion. Then next_stage.",
+            7: "fill_windows (every_bay, every_other or none), add_window / remove_window by bay (like S.1@0.b2); "
+               "or accept_suggestion. Every room but storage needs daylight. Then next_stage.",
             4: "set_rooms per storey (or add_partition / set_room), then a way up from every storey but the top: "
                "add_stairs (room, wall, kind), add_ladder or add_atrium; add_chimney for a fireplace; or "
                "accept_suggestion. Fix the issues, then next_stage.",
@@ -524,6 +572,89 @@ class Session:
         self._changed()
         return [f"removed {id}"]
 
+    # ---- stage 6: doors
+    def t_set_entrance(self, segment: str, width: int = 0, height: int = 0) -> list[str]:
+        """The way in: in a segment of the ground storey (an arcade or open segment is a way in by itself)."""
+        self._at(6)
+        s = self._segment(segment)
+        if s.storey != 0:
+            raise Refused("the entrance goes in a segment of the ground storey (@0)",
+                          [x.id for x in self.derived.storeys[0].segments])
+        self.design["entrance"] = {**anchor_of(s), **({"width": int(width)} if width else {}),
+                                   **({"height": int(height)} if height else {})}
+        self._changed()
+        e = next(x for x in self.derived.doors if x.kind == "entrance")
+        if e.error:
+            self.design["entrance"] = None
+            self._changed()
+            raise Refused(e.error, [x.id for x in self.derived.storeys[0].segments if x.width >= max(2, int(width or 1))
+                                    and x.face == s.face][:8])
+        return [f"entrance in {s.id}" + ("" if e.leaf else " (an open doorway)") +
+                (" (front)" if s.face == self.design["core"].get("front") else f" (not the front, {self.design['core'].get('front')})")]
+
+    def t_add_door(self, room: str, to: str, width: int = 0) -> list[str]:
+        """A door from a room to a neighbouring room (in the partition they share) or to the outside."""
+        self._at(6)
+        r = self._room(room)
+        if to != "outside":
+            self._room(to)
+        n = 1 + len(self.design["doors"])
+        spec = {"id": f"D{n}", "room": r.id, "to": to, **({"width": int(width)} if width else {})}
+        self.design["doors"].append(spec)
+        self._changed()
+        dr = next(x for x in self.derived.doors if x.id == spec["id"])
+        if dr.error:
+            self.design["doors"].pop()
+            self._changed()
+            raise Refused(dr.error, [f"add_door({r.id}, {o})" for o in self.neighbours(r.id)] +
+                          ([f"add_door({r.id}, outside)"] if r.storey == 0 else []))
+        return [f"{spec['id']}: a door from {r.id} to {to}" + ("" if dr.leaf else " (an open doorway)")]
+
+    def t_remove_door(self, id: str) -> list[str]:
+        self._at(6)
+        before = len(self.design["doors"])
+        self.design["doors"] = [x for x in self.design["doors"] if x["id"] != id]
+        if len(self.design["doors"]) == before:
+            raise Refused(f"no door {id!r}", [x["id"] for x in self.design["doors"]])
+        self._changed()
+        return [f"removed {id}"]
+
+    # ---- stage 7: windows
+    def t_fill_windows(self, rule: str = "every_bay", height: int = 0, glass: str = "") -> list[str]:
+        self._at(7)
+        if rule not in WINDOW_RULES:
+            raise Refused(f"unknown rule {rule!r}", list(WINDOW_RULES))
+        w = self.design.setdefault("windows", {})
+        w.update(rule=rule, **({"height": int(height)} if height else {}), **({"glass": glass} if glass else {}))
+        self._changed()
+        return [f"windows: {rule} ({len(self.derived.windows)} windows)"]
+
+    def _bay(self, bay: str):
+        if ".b" not in bay:
+            raise Refused("a bay is a segment and a bay number, like S.1@0.b2")
+        sid, k = bay.rsplit(".b", 1)
+        s = self._segment(sid)
+        if not k.isdigit() or not 1 <= int(k) <= len(s.bays):
+            raise Refused(f"{s.id} has bays 1-{len(s.bays)}", [f"{s.id}.b{i}" for i in range(1, len(s.bays) + 1)])
+        return s, int(k)
+
+    def _window_item(self, bay: str, action: str, **extra) -> list[str]:
+        self._at(7)
+        s, k = self._bay(bay)
+        w = self.design.setdefault("windows", {})
+        items = [it for it in w.get("items") or [] if not (it["face"] == s.face and it["storey"] == s.storey
+                                                           and abs(it["t"] - s.t) < 1e-3 and it["bay"] == k)]
+        items.append({**anchor_of(s), "bay": k, "action": action, **{a: v for a, v in extra.items() if v}})
+        w["items"] = items
+        self._changed()
+        return [f"window {s.id}.b{k}: {'added' if action == 'add' else 'left out'}"]
+
+    def t_add_window(self, bay: str, width: int = 0, height: int = 0, glass: str = "") -> list[str]:
+        return self._window_item(bay, "add", width=int(width), height=int(height), glass=glass)
+
+    def t_remove_window(self, bay: str) -> list[str]:
+        return self._window_item(bay, "skip")
+
     def t_finish(self) -> list[str]:
         self._at(9)
         from mcstructure_mcp import server as base
@@ -618,6 +749,28 @@ class Session:
                         else:
                             continue
                         break
+        elif self.stage == 6:
+            d = self.derived
+            front = (self.design.get("core") or {}).get("front", "S")
+            if not self.design.get("entrance") and "entrance" not in pins:
+                segs = [x for x in d.storeys[0].segments if x.face == front] or d.storeys[0].segments
+                mid = min(segs, key=lambda x: (abs(x.t - .5), -x.width))
+                add(f"the entrance in the middle of the front ({mid.id})", "set_entrance", segment=mid.id)
+            else:
+                # doors until every room is reached: from the rooms the entrance and the stairs reach
+                reached = self._reached_rooms(d)
+                pending = [r for rs in d.rooms.values() for r in rs.values() if r.id not in reached]
+                done = set(reached)
+                for _ in range(len(pending)):
+                    for r in pending:
+                        if r.id in done:
+                            continue
+                        via = next((n for n in self.neighbours(r.id) if n in done), None)
+                        if via:
+                            add(f"a door from {via} to {r.id}", "add_door", room=via, to=r.id)
+                            done.add(r.id)
+        elif self.stage == 7 and not (self.design.get("windows") or {}).get("rule"):
+            add("a window in every bay", "fill_windows", rule="every_bay")
         elif self.stage == 3:
             st = self.design["structure"]
             if not st.get("system") and "supports" not in pins:
@@ -627,6 +780,40 @@ class Session:
                 shape = "flat" if core.get("shape", "box") != "box" else STYLES[b.get("style", r.style)].roof_shape
                 add(f"a {shape} roof", "set_roof", shape=shape)
         return out
+
+    def _reached_rooms(self, d: Derived) -> set[str]:
+        """Rooms joined to the entrance by doors and the vertical elements (a plan-level reckoning, for the
+        suggestions; the check on the blocks is _access)."""
+        from .floors import VEC
+        ent = next((x for x in d.doors if x.kind == "entrance" and x.cells and not x.error), None)
+        if ent is None:
+            return set()
+        dx, dz = VEC[ent.side]
+        start = {r.id for r in d.rooms.get(0, {}).values()
+                 if any((x - dx, z - dz) in r.cells for x, z in ent.cells)}
+        edges: dict[str, set] = {}
+        for dr in d.doors:
+            if dr.kind == "door" and not dr.error:
+                a, b = dr.rooms
+                edges.setdefault(a, set()).add(b)
+                edges.setdefault(b, set()).add(a)
+            if dr.kind == "outside" and not dr.error:
+                start.add(dr.rooms[0])
+        for v in d.verticals:
+            if v.error or v.kind == "chimney":
+                continue
+            a = v.room
+            above = [r.id for r in d.rooms.get(v.storey + 1, {}).values() if v.keep_above & r.cells]
+            for b in above:
+                edges.setdefault(a, set()).add(b)
+                edges.setdefault(b, set()).add(a)
+        seen, todo = set(start), list(start)
+        while todo:
+            for n in edges.get(todo.pop(), ()):
+                if n not in seen:
+                    seen.add(n)
+                    todo.append(n)
+        return seen
 
     # ------------------------------------------------------------------ saving and replaying
     def to_json(self) -> dict:

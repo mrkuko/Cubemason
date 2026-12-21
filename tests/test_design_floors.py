@@ -59,17 +59,25 @@ def test_a_room_too_small_for_its_type_is_an_issue():
 
 
 # ------------------------------------------------------------------ vertical elements
-@pytest.mark.parametrize("kind,wall", [("straight", "E"), ("L", "N"), ("U", "E"), ("spiral", "N"), ("ladder", "W")])
-def test_every_kind_gets_a_player_up_three_storeys(kind, wall):
-    d = with_rooms(house())
-    d["vertical"] = [{"id": "V1", "kind": kind, "room": "R0a", "wall": wall},
-                     {"id": "V2", "kind": kind, "room": "R1a", "wall": wall}]
-    r = derive(d, GENERIC)
-    assert not [v.error for v in r.verticals if v.error]
-    assert reach(d, r, PLAYER) == [True, True, True]
-    if kind != "ladder":                                                # a walker that cannot jump: real steps
-        assert reach(d, r, Walker("no_jump", 1.8, .6, step=.5, jump=.5)) == [True, True, True]
-    assert not [i for i in r.issues if i["stage"] == 4]
+@pytest.mark.parametrize("kind", ["straight", "L", "U", "spiral", "ladder"])
+def test_every_kind_that_is_accepted_gets_a_player_up_three_storeys(kind):
+    """Whatever placement the program accepts must really be climbable."""
+    d = with_rooms(house(width=13, depth=11))
+    accepted = None
+    for r0 in ("R0a", "R0b"):
+        for w0 in "NESW":
+            for r1 in ("R1a", "R1b"):
+                for w1 in "NESW":
+                    d["vertical"] = [{"id": "V1", "kind": kind, "room": r0, "wall": w0},
+                                     {"id": "V2", "kind": kind, "room": r1, "wall": w1}]
+                    r = derive(d, GENERIC)
+                    if not any(v.error for v in r.verticals):
+                        accepted = (r0, w0, r1, w1)
+                        assert reach(d, r, PLAYER) == [True, True, True], accepted
+                        if kind != "ladder":                            # real steps: no jumping needed
+                            assert reach(d, r, Walker("no_jump", 1.8, .6, step=.5, jump=.5)) == [True, True, True]
+                        assert not [i for i in r.issues if i["stage"] == 4], accepted
+    assert accepted, f"no place for a {kind} stair at all"
 
 
 def test_without_a_way_up_nobody_gets_there():
@@ -81,7 +89,7 @@ def test_without_a_way_up_nobody_gets_there():
 
 def test_a_stair_that_does_not_fit_says_so():
     d = with_rooms(house())
-    d["vertical"] = [{"id": "V1", "kind": "straight", "room": "R0a", "wall": "N"}]
+    d["vertical"] = [{"id": "V1", "kind": "straight", "room": "R0a", "wall": "E"}]   # it would land in a wall upstairs
     r = derive(d, GENERIC)
     assert r.verticals[0].error and "does not fit" in r.verticals[0].error
 
@@ -102,7 +110,7 @@ def test_a_wide_walker_needs_a_wide_stair():
     wide = Walker("wide", 2.5, 1.7)
     rules = Ruleset("wide", "test", walkers=(wide,), storey_height=5)
     d = with_rooms(house(storeys=2, width=15, depth=11, h=5))
-    d["vertical"] = [{"id": "V1", "kind": "straight", "room": "R0a", "wall": "E", "width": 1}]
+    d["vertical"] = [{"id": "V1", "kind": "straight", "room": "R0a", "wall": "W", "width": 1}]
     r = derive(d, rules)
     assert any("no way up" in i["what"] and "wide" in i["what"] for i in r.issues)
     d["vertical"][0]["width"] = 2
@@ -112,8 +120,8 @@ def test_a_wide_walker_needs_a_wide_stair():
 
 def test_a_chimney_goes_up_through_the_roof():
     d = with_rooms(house(storeys=2))
-    d["vertical"] = [{"id": "C1", "kind": "chimney", "room": "R0a", "wall": "W"},
-                     {"id": "V1", "kind": "straight", "room": "R0a", "wall": "E"}]
+    d["vertical"] = [{"id": "C1", "kind": "chimney", "room": "R0a", "wall": "N"},
+                     {"id": "V1", "kind": "straight", "room": "R0a", "wall": "W"}]
     r = derive(d, GENERIC)
     c = r.verticals[0]
     assert not c.error and "campfire" in c.blocks[0][3]
@@ -144,7 +152,7 @@ def test_done_when_every_storey_is_reached_by_stairs_against_walls_the_ai_chose(
     assert "error" not in s.call("set_rooms", {"storey": 2, "rooms": ["storage"]})
     out = s.call("next_stage")
     assert "issues" in out["error"]                                     # no way up yet
-    out = s.call("add_stairs", {"room": "R0a", "wall": "E", "kind": "U"})
+    out = s.call("add_stairs", {"room": "R0a", "wall": "N", "kind": "U"})
     assert "error" not in out, out
     out = s.call("add_stairs", {"room": "R1a", "wall": "N", "kind": "spiral"})
     assert "error" not in out, out

@@ -215,6 +215,14 @@ def test_structure_then_approval_B_then_finish_builds_it():
     out = s.call("next_stage")
     assert s.waiting == "B", out
     s.call("approve", {"approval": "B"}, by="person")
+    assert s.stage == 6                                                  # doors
+    for _ in range(3):
+        s.call("accept_suggestion")
+    s.call("next_stage")
+    s.call("accept_suggestion")                                          # windows
+    s.call("next_stage")
+    assert s.waiting == "C"
+    s.call("approve", {"approval": "C"}, by="person")
     assert s.stage == 9
     out = s.call("finish")
     assert "built 'finished_t'" in out["changed"][0] and "finished_t" in base.STRUCTURES

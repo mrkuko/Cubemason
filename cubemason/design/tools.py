@@ -220,6 +220,40 @@ def design_remove_vertical(id: str) -> str:
     return _do("remove_vertical", id=id)
 
 
+def design_set_entrance(segment: str, width: int = 0, height: int = 0) -> str:
+    """Stage 6. The way in, in a segment of the ground storey (on the front, toward the street). width and
+    height 0: as the walkers need (an open doorway for walkers taller or wider than a door)."""
+    return _do("set_entrance", segment=segment, width=width, height=height)
+
+
+def design_add_door(room: str, to: str, width: int = 0) -> str:
+    """Stage 6. A door from a room to a neighbouring room on the same storey (in the wall they share), or
+    to='outside'. If they do not share a wall, the answer lists the rooms that do."""
+    return _do("add_door", room=room, to=to, width=width)
+
+
+def design_remove_door(id: str) -> str:
+    """Stage 6. Remove a door by its id (D1…)."""
+    return _do("remove_door", id=id)
+
+
+def design_fill_windows(rule: Literal["every_bay", "every_other", "none"] = "every_bay", height: int = 0,
+                        glass: str = "") -> str:
+    """Stage 7. Windows in the bays of the solid walls: every bay, every other bay, or none (then add single
+    ones). They keep off doors, stairs and partitions. height 0: as the storey suits; glass: other glass."""
+    return _do("fill_windows", rule=rule, height=height, glass=glass)
+
+
+def design_add_window(bay: str, width: int = 0, height: int = 0, glass: str = "") -> str:
+    """Stage 7. A window in one bay, by its id: a segment and a bay number, like S.1@0.b2."""
+    return _do("add_window", bay=bay, width=width, height=height, glass=glass)
+
+
+def design_remove_window(bay: str) -> str:
+    """Stage 7. No window in this bay (S.1@0.b2), whatever the rule says."""
+    return _do("remove_window", bay=bay)
+
+
 def design_finish() -> str:
     """The last stage: build it as the open structure (then render or save it)."""
     return _do("finish")
@@ -252,5 +286,6 @@ TOOLS = [design_start, design_status, design_suggest, design_accept_suggestion, 
          design_set_brief, design_set_massing, design_set_setback, design_set_supports, design_set_wall,
          design_add_pier, design_set_roof, design_set_rooms, design_add_partition, design_remove_partition,
          design_set_room, design_add_stairs, design_add_ladder, design_add_atrium, design_add_chimney,
-         design_remove_vertical, design_finish, design_plan, design_render]
+         design_remove_vertical, design_set_entrance, design_add_door, design_remove_door, design_fill_windows,
+         design_add_window, design_remove_window, design_finish, design_plan, design_render]
 MUTATING = {f.__name__ for f in TOOLS} - {"design_status", "design_suggest", "design_plan", "design_render"}

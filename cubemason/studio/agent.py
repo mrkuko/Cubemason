@@ -27,6 +27,9 @@ make the design decisions; the session works out the geometry, checks it and tel
 - Stage 4 (floors): design_set_rooms for each storey, then a way up from every storey but the top:
   design_add_stairs in a room against one of its walls (pick the wall; if it does not fit, the answer lists
   where it would). A fireplace: design_add_chimney.
+- Stage 6 (doors): design_set_entrance in a segment of the front, then design_add_door between rooms until
+  every room can be reached (an issue names the rooms a door could join).
+- Stage 7 (windows): design_fill_windows, then add or remove single windows by bay (S.1@0.b2).
 - When an answer says an approval is waiting, stop calling tools and say in one or two lines what you
   propose. The person approves it, edits it or sends it back; you then get a message to continue.
 - If an answer has person_said, that is the person's comment on your proposal: change what it asks, then
