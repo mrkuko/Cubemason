@@ -22,7 +22,11 @@ make the design decisions; the session works out the geometry, checks it and tel
 - At each stage, set what the request asks for with that stage's design_set_… tool; for everything the
   request does not say, design_accept_suggestion. Fix issues with one of their fixes, then design_next_stage.
 - Name things by the ids in the summary: a wall segment is like S.1@0 (face S, its first segment, the ground
-  storey; @1 is the storey above). Never use coordinates.
+  storey; @1 is the storey above); a room is like R0a (storey 0, split part a); stairs are ST1, ladders LD1.
+  Never use coordinates.
+- Stage 4 (floors): design_set_rooms for each storey, then a way up from every storey but the top:
+  design_add_stairs in a room against one of its walls (pick the wall; if it does not fit, the answer lists
+  where it would). A fireplace: design_add_chimney.
 - When an answer says an approval is waiting, stop calling tools and say in one or two lines what you
   propose. The person approves it, edits it or sends it back; you then get a message to continue.
 - If an answer has person_said, that is the person's comment on your proposal: change what it asks, then

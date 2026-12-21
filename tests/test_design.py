@@ -22,6 +22,11 @@ def design(shape="box", width=11, depth=7, storeys=2, h=5, front="S", setback=No
     return d
 
 
+def early(r, stage=3):
+    """The issues of the stages up to `stage` (later stages' checks come later)."""
+    return [i for i in r.issues if i["stage"] <= stage]
+
+
 def bid(s, x, y, z):
     b = s.get(x, y, z)
     return None if b is None else b.split("[")[0].removeprefix("minecraft:")
@@ -91,12 +96,12 @@ def test_load_path_catches_a_wall_on_nothing():
     assert on_nothing and any("S wall" in i["what"] for i in on_nothing)
     assert "set_setback(storey=1, side=S, by=-1)" in on_nothing[0]["fix"][0] or any(
         "side=S" in f for i in on_nothing for f in i["fix"])
-    assert not derive(design(setback={"1": {"S": -1}}), GENERIC).issues      # a jetty of one is fine
+    assert not early(derive(design(setback={"1": {"S": -1}}), GENERIC))      # a jetty of one is fine
 
 
 def test_a_setback_wall_stands_on_a_beam_and_long_beams_are_issues():
     ok = derive(design(width=11, depth=9, setback={"1": {"E": 3}}), GENERIC)
-    assert ok.beams.get(1) and not ok.issues
+    assert ok.beams.get(1) and not early(ok)
     long = derive(design(width=11, depth=15, setback={"1": {"E": 3}}), GENERIC)
     assert any("beam" in i["what"] for i in long.issues)
 
@@ -136,7 +141,7 @@ def test_beams_and_massing():
 def test_a_hexagon_builds_with_a_flat_roof():
     d = design("hex", 15, 13, h=6, setback={"1": {"E": 3, "W": 3}}, system="frame")
     r = derive(d, GENERIC)
-    assert not r.issues and r.roof["shape"] == "flat"
+    assert not early(r) and r.roof["shape"] == "flat"
     assert build(d, r).blocks
 
 
@@ -203,6 +208,10 @@ def test_structure_then_approval_B_then_finish_builds_it():
     seg = s.derived.storeys[0].segments[0].id
     assert "error" not in s.call("set_wall", {"segment": seg, "kind": "arcade", "arch": "round"})
     assert "error" in s.call("set_wall", {"segment": "X.9@0", "kind": "solid"})
+    out = s.call("next_stage")
+    assert s.stage == 4, out
+    s.call("accept_suggestion")                                          # rooms
+    s.call("accept_suggestion")                                          # a stair
     out = s.call("next_stage")
     assert s.waiting == "B", out
     s.call("approve", {"approval": "B"}, by="person")

@@ -17,7 +17,9 @@ from ..core import bay_posts
 from ..footprint import Walls, edge, shape_cells
 from ..geometry import rect_cells
 from ..styles import ROOF_SHAPES
+from ..styles import get_style
 from . import arches
+from .floors import ROOM_MIN, Room, Vertical, place, split_rooms
 from .rules import ARCHES, SIDES4, WALL_KINDS, Ruleset
 
 STAGES = ("brief", "massing", "parts", "structure", "floors", "outside", "doors", "windows", "furniture", "finish")
@@ -28,7 +30,8 @@ COMPASS = ("E", "SE", "S", "SW", "W", "NW", "N", "NE")
 
 def new_design(ruleset: str = "generic", seed: int = 0) -> dict:
     return {"version": 2, "ruleset": ruleset, "seed": seed, "brief": {}, "site": {}, "core": {},
-            "structure": {"system": None, "spacing": None, "walls": [], "piers": [], "roof": None}, "pins": []}
+            "structure": {"system": None, "spacing": None, "walls": [], "piers": [], "roof": None},
+            "floors": {}, "vertical": [], "pins": []}
 
 
 # ------------------------------------------------------------------ derived geometry
@@ -80,6 +83,15 @@ class Derived:
     top_y: int
     issues: list[dict]
     dropped: list[str]
+    rooms: dict[int, dict[str, Room]] = field(default_factory=dict)
+    partitions: dict[int, set] = field(default_factory=dict)
+    verticals: list[Vertical] = field(default_factory=list)
+
+    def room(self, rid: str) -> Room | None:
+        for rooms in self.rooms.values():
+            if rid in rooms:
+                return rooms[rid]
+        return None
 
     def segment(self, sid: str) -> Segment | None:
         for st in self.storeys:
@@ -136,8 +148,10 @@ def derive(design: dict, rules: Ruleset) -> Derived:
         raise ValueError("No massing yet (stage 1).")
     issues: list[dict] = []
 
-    def issue(what: str, fix: list[str], about: str = "") -> None:
-        issues.append({"id": f"I{len(issues) + 1}", "what": what, "fix": fix, **({"about": about} if about else {})})
+    def issue(what: str, fix: list[str], about: str = "", stage: int = 1) -> None:
+        """An issue for the stage that can fix it (only stages reached count)."""
+        issues.append({"id": f"I{len(issues) + 1}", "what": what, "fix": fix, "stage": stage,
+                       **({"about": about} if about else {})})
 
     shape = core.get("shape", "box")
     plot, box = _placement(core, rules, design.get("site") or {})
@@ -221,15 +235,15 @@ def derive(design: dict, rules: Ruleset) -> Derived:
         if s.kind == "arcade":
             most = rules.arches.get(s.arch, 0)
             if s.arch not in rules.arches:
-                issue(f"{s.id}: this ruleset has no {s.arch} arch", [f"set_wall({s.id}, arcade, {a})" for a in rules.arches], s.id)
+                issue(f"{s.id}: this ruleset has no {s.arch} arch", [f"set_wall({s.id}, arcade, {a})" for a in rules.arches], s.id, stage=3)
             elif s.width > most:
                 better = [a for a, m in rules.arches.items() if m >= s.width]
                 issue(f"{s.id} is {s.width} wide: too wide for a {s.arch} arch (at most {most})",
-                      [f"add_pier({s.id})"] + [f"set_wall({s.id}, arcade, {a})" for a in better], s.id)
+                      [f"add_pier({s.id})"] + [f"set_wall({s.id}, arcade, {a})" for a in better], s.id, stage=3)
             elif arches.clear_height(s.arch, s.width, h - 1) < math.ceil(tallest):
                 issue(f"{s.id}: a {s.arch} arch {s.width} wide leaves only "
                       f"{arches.clear_height(s.arch, s.width, h - 1)} blocks to walk under in a storey of {h}",
-                      [f"set_wall({s.id}, arcade, segmental)", f"set_wall({s.id}, arcade, flat)", "a taller storey"], s.id)
+                      [f"set_wall({s.id}, arcade, segmental)", f"set_wall({s.id}, arcade, flat)", "a taller storey"], s.id, stage=3)
 
     # the load path: every wall of a storey stands on something
     beams: dict[int, list] = {}
@@ -262,7 +276,7 @@ def derive(design: dict, rules: Ruleset) -> Derived:
                         weak.add(s.id)
                         issue(f"{s.id} is {s.kind} and {s.width} wide, under the wall of storey {i + 1} "
                               f"(nothing carries more than {rules.open_span})",
-                              [f"add_pier({s.id})", f"set_wall({s.id}, arcade, round)", f"set_wall({s.id}, solid)"], s.id)
+                              [f"add_pier({s.id})", f"set_wall({s.id}, arcade, round)", f"set_wall({s.id}, solid)"], s.id, stage=3)
                     continue
                 if c not in lower.cells:
                     out = min(abs(c[0] - x) + abs(c[1] - z) for x, z in lower.walls.rim)
@@ -283,7 +297,7 @@ def derive(design: dict, rules: Ruleset) -> Derived:
     if roof.get("shape") not in ROOF_SHAPES:
         roof = {"shape": "flat"}
     if shape != "box" and roof["shape"] != "flat":
-        issue(f"a {shape} core takes a flat roof only", ["set_roof(flat)"])
+        issue(f"a {shape} core takes a flat roof only", ["set_roof(flat)"], stage=3)
         roof = {"shape": "flat"}
     tx1, tz1, tx2, tz2 = top_storey.box
     w, d = tx2 - tx1 + 1, tz2 - tz1 + 1
@@ -295,7 +309,83 @@ def derive(design: dict, rules: Ruleset) -> Derived:
     if limit and top + 1 > int(limit):
         issue(f"the building is {top + 1} high; the site allows {limit}", ["fewer storeys", "lower storeys",
                                                                            "a flatter roof"])
-    return Derived(plot, box, shape, core.get("front", "S"), storeys, beams, overhangs, roof, top, issues, dropped)
+    d = Derived(plot, box, shape, core.get("front", "S"), storeys, beams, overhangs, roof, top, issues, dropped)
+    _floors(design, rules, d, issue)
+    return d
+
+
+def stair_width(rules: Ruleset) -> int:
+    walkers = [w for w in rules.walkers if not w.flies] or list(rules.walkers)
+    return max(1, max(math.ceil(w.width - 1e-9) for w in walkers))
+
+
+def usable(kind: str, width: int, walker) -> bool:
+    """Can this walker use a vertical element of this kind and width?"""
+    k = math.ceil(walker.width - 1e-9)
+    if kind == "atrium":
+        return walker.flies
+    if kind == "ladder":
+        return walker.climbs and k <= 1 or walker.flies
+    if kind == "spiral":
+        return k <= 1 or walker.flies
+    if kind == "chimney":
+        return False
+    return width >= k or walker.flies
+
+
+def _floors(design: dict, rules: Ruleset, d: Derived, issue) -> None:
+    """Stage 4: rooms, partitions and vertical elements from their decisions, and their checks."""
+    floors = design.get("floors") or {}
+    for st in d.storeys:
+        f = floors.get(str(st.index)) or {}
+        rooms, walls = split_rooms(st.index, st.inner, f.get("splits") or [], f.get("types") or {})
+        d.rooms[st.index], d.partitions[st.index] = rooms, walls
+        for r in rooms.values():
+            if r.type == "none":
+                continue
+            area, narrow = ROOM_MIN.get(r.type, (6, 2))
+            x1, z1, x2, z2 = r.extent()
+            if r.area < area or min(x2 - x1, z2 - z1) + 1 < narrow:
+                issue(f"{r.id} is too small for a {r.type} ({r.area} blocks, {x2 - x1 + 1} x {z2 - z1 + 1}; it needs "
+                      f"{area}, at least {narrow} wide)", [f"set_room({r.id}, …) to a smaller type",
+                                                          "move or remove a partition", "a bigger storey"], r.id, 4)
+    style = get_style((design.get("brief") or {}).get("style") or rules.style)
+    taken = {st.index: set(d.partitions[st.index]) for st in d.storeys}
+    for spec in design.get("vertical") or []:
+        room = d.room(spec.get("room", ""))
+        if room is None:
+            d.dropped.append(f"{spec['id']} ({spec['kind']}): room {spec.get('room')} is gone")
+            continue
+        i = room.storey
+        st = d.storeys[i]
+        above = d.storeys[i + 1] if i + 1 < len(d.storeys) else None
+        if spec["kind"] != "chimney" and above is None:
+            issue(f"{spec['id']}: {room.id} is on the top storey; a {spec['kind']} goes up from a lower one",
+                  [f"remove_vertical({spec['id']})"], spec["id"], 4)
+            continue
+        width = int(spec.get("width") or stair_width(rules))
+        v = place(spec["kind"], spec["id"], room, spec["wall"], st.y, st.height, width,
+                  above.cells if above else set(), above.inner if above else set(), taken[i],
+                  style.roof_trim, style.chimney if spec["kind"] == "chimney" else style.floor, d.top_y,
+                  float(spec.get("r", 2)))
+        v.width = width
+        d.verticals.append(v)
+        if v.error:
+            issue(f"{spec['id']}: {v.error}", [f"another wall of {room.id}", "another kind", "a bigger room",
+                                              f"remove_vertical({spec['id']})"], spec["id"], 4)
+            continue
+        taken[i] |= v.keep
+        if above is not None:
+            taken[i + 1] |= v.keep_above
+    # every storey above the ground has a way up that every walker can use
+    for i in range(1, len(d.storeys)):
+        ways = [v for v in d.verticals if v.storey == i - 1 and not v.error and v.kind != "chimney"]
+        for w in rules.walkers:
+            if not any(usable(v.kind, getattr(v, "width", 1), w) for v in ways):
+                kinds = ", ".join(v.kind for v in ways) or "nothing"
+                issue(f"storey {i + 1} has no way up from storey {i} for the {w.name} ({kinds})",
+                      [f"add_stairs(room on storey {i}, wall)"] + (["add_ladder"] if w.climbs else []) +
+                      (["add_atrium"] if w.flies else []), f"storey{i}", 4)
 
 
 def summary(design: dict, d: Derived | None) -> str:
@@ -318,6 +408,17 @@ def summary(design: dict, d: Derived | None) -> str:
             parts.append(f"storey {st.index + 1}: faces {', '.join(st.faces)}; " + "; ".join(
                 f"{k}: {', '.join(v) if len(v) <= 8 else str(len(v)) + ' segments'}" for k, v in kinds.items()))
         parts.append(f"system {s['system']}, roof {d.roof['shape']}")
+    if d and (design.get("floors") or design.get("vertical")):
+        for st in d.storeys:
+            rooms = d.rooms.get(st.index, {})
+            if str(st.index) in (design.get("floors") or {}) or len(rooms) > 1:
+                parts.append(f"storey {st.index + 1} rooms: " + ", ".join(
+                    f"{r.id} {r.type} {r.extent()[2] - r.extent()[0] + 1}x{r.extent()[3] - r.extent()[1] + 1}"
+                    for r in sorted(rooms.values(), key=lambda r: r.id)))
+        for v in d.verticals:
+            where = f"{v.room} {v.wall} wall"
+            parts.append(f"{v.id}: {v.kind} in {where}" + (" (does not fit)" if v.error else
+                         "" if v.kind == "chimney" else f", storey {v.storey + 1} to {v.storey + 2}"))
     return "\n".join(parts) or "nothing decided yet"
 
 

@@ -12,11 +12,13 @@ from pathlib import Path
 
 from ..footprint import SHAPES
 from ..styles import ROOF_SHAPES, STYLES
-from .model import APPROVALS, STAGES, Derived, clone, derive, new_design, summary
+from ..rooms import ROOMS
+from .floors import ROOM_MIN, VERTICAL_KINDS, auto_splits
+from .model import APPROVALS, STAGES, Derived, clone, derive, new_design, stair_width, summary, usable
 from .rules import ARCHES, SIDES4, SYSTEMS, WALL_KINDS, get_ruleset
 
 #: stages the current milestone has tools for; the others are passed through with a note
-READY = {0, 1, 2, 3, 9}
+READY = {0, 1, 2, 3, 4, 9}
 UI_TOOLS = {"approve", "send_back", "edit_massing", "set_autopilot"}       # the person's, not the AI's
 LOOK_TOOLS = {"status", "plan", "render"}
 
@@ -54,11 +56,37 @@ class Session:
         if self._derived_rev != self.rev:
             self._derived = derive(self.design, self.rules) if self.design.get("core") else None
             self._derived_rev = self.rev
+            if self._derived is not None and self.stage >= 4:
+                self._reach(self._derived)
         return self._derived
+
+    def _reach(self, d: Derived) -> None:
+        """Stage 4's check on the blocks: every walker gets from the ground storey to every storey (through
+        the rooms as if they had doors: those come at stage 6)."""
+        if len(d.storeys) < 2 or any(i["stage"] == 4 and i.get("about", "").startswith("storey") for i in d.issues):
+            return
+        from .build import build
+        from .reach import reachable
+        s = build(self.design, d, partitions=False)
+        for w in self.rules.walkers:
+            starts = [(x, 1, z) for x, z in d.storeys[0].inner]
+            seen = reachable(s, w, starts)
+            for st in d.storeys[1:]:
+                if not any((x, st.y + 1, z) in seen for x, z in st.inner):
+                    d.issues.append({"id": f"I{len(d.issues) + 1}", "stage": 4, "about": f"reach{st.index}",
+                                     "what": f"the {w.name} cannot get up to storey {st.index + 1} (too low, too "
+                                             f"narrow or too steep on the way)",
+                                     "fix": ["another stair kind", "a wider stair (width)", "another wall",
+                                             "taller storeys"]})
 
     def stage_name(self, i: int | None = None) -> str:
         i = self.stage if i is None else i
         return f"{i} {STAGES[i]}"
+
+    def open_issues(self) -> list[dict]:
+        """The issues of the stages reached so far (a later stage's checks wait until it comes)."""
+        d = self.derived
+        return [i for i in (d.issues if d else []) if i.get("stage", 1) <= self.stage]
 
     def _changed(self) -> None:
         self.rev += 1
@@ -75,6 +103,9 @@ class Session:
             2: "Wings, towers and the plot come in a later version: next_stage.",
             3: "set_supports (system), set_wall per segment (solid, arcade with an arch, open, glazed), add_pier, "
                "set_roof; or accept_suggestion. Fix the issues, then next_stage.",
+            4: "set_rooms per storey (or add_partition / set_room), then a way up from every storey but the top: "
+               "add_stairs (room, wall, kind), add_ladder or add_atrium; add_chimney for a fireplace; or "
+               "accept_suggestion. Fix the issues, then next_stage.",
             9: "finish builds it.",
         }
         return hints.get(self.stage, "next_stage.")
@@ -82,7 +113,7 @@ class Session:
     def answer(self, changed: list[str] | None = None, error: Refused | None = None) -> dict:
         d = self.derived
         out = {"stage": self.stage_name(), "changed": changed or [],
-               "issues": (d.issues if d else []), "summary": summary(self.design, d), "next": self._next_hint()}
+               "issues": self.open_issues(), "summary": summary(self.design, d), "next": self._next_hint()}
         if d and d.dropped:
             out["changed"] = out["changed"] + [f"dropped: {x}" for x in d.dropped]
         if self.comment and not self.waiting:
@@ -171,9 +202,9 @@ class Session:
             raise Refused(f"stage {self.stage} is not done yet", [need[self.stage][1], "accept_suggestion"])
         if self.stage == 3 and not (self.design["structure"].get("system") and self.design["structure"].get("roof")):
             raise Refused("choose the support system and the roof first", ["set_supports", "set_roof", "accept_suggestion"])
-        d = self.derived
-        if d and d.issues and self.stage >= 1:
-            raise Refused(f"{len(d.issues)} issues to fix first", [i["id"] + ": " + "; ".join(i["fix"]) for i in d.issues])
+        issues = self.open_issues()
+        if issues:
+            raise Refused(f"{len(issues)} issues to fix first", [i["id"] + ": " + "; ".join(i["fix"]) for i in issues])
         here = _approval_of(self.stage)
         nxt = self.stage + 1
         while nxt < 9 and nxt not in READY:
@@ -353,6 +384,146 @@ class Session:
         self._changed()
         return [f"roof: {shape}" + (f", ridge along {roof['ridge']}" if "ridge" in roof else "")]
 
+    # ---- stage 4: rooms and vertical elements
+    def _room(self, rid: str):
+        d = self.derived
+        r = d.room(rid) if d else None
+        if r is None:
+            ids = [f"{x.id} ({x.type}, storey {x.storey + 1})" for rs in (d.rooms.values() if d else []) for x in rs.values()]
+            raise Refused(f"no room {rid!r}", ids)
+        return r
+
+    def _floor(self, storey: int) -> dict:
+        return self.design.setdefault("floors", {}).setdefault(str(int(storey)), {"splits": [], "types": {}})
+
+    def t_set_rooms(self, storey: int, rooms: list[str]) -> list[str]:
+        """Split a storey into rooms of these types (the program draws the partitions)."""
+        self._at(4)
+        d = self.derived
+        if not 0 <= int(storey) < len(d.storeys):
+            raise Refused(f"storey 0-{len(d.storeys) - 1} (0 = the ground storey)")
+        bad = [r for r in rooms if r not in ROOM_TYPES]
+        if bad or not rooms:
+            raise Refused(f"unknown room types {bad}" if bad else "name at least one room", sorted(ROOM_TYPES))
+        st = d.storeys[int(storey)]
+        splits = auto_splits(st.index, st.inner, list(rooms))
+        f = self._floor(storey)
+        f["splits"] = splits
+        self._changed()
+        ids = sorted(self.derived.rooms[st.index])
+        f["types"] = dict(zip(ids, rooms)) if len(ids) == len(rooms) else {ids[0]: rooms[0]}
+        self._changed()
+        return [f"storey {int(storey) + 1}: " + ", ".join(f"{i} {t}" for i, t in f["types"].items())]
+
+    def t_add_partition(self, room: str, axis: str, at: float = 0.5) -> list[str]:
+        """Split a room with a wall: axis z runs north-south (rooms west and east of it), axis x east-west
+        (rooms north and south); at 0..1 across the room."""
+        self._at(4)
+        r = self._room(room)
+        if axis not in ("x", "z"):
+            raise Refused("axis x (a wall running east-west) or z (north-south)", ["x", "z"])
+        f = self._floor(r.storey)
+        f["splits"].append({"room": r.id, "axis": axis, "at": round(float(at), 3)})
+        self._changed()
+        d = self.derived
+        if d.room(r.id + "a") is None:
+            f["splits"].pop()
+            self._changed()
+            raise Refused(f"{r.id} is too small to split that way", [f"add_partition({r.id}, {'x' if axis == 'z' else 'z'})"])
+        if r.type != "none":
+            f["types"].pop(r.id, None)
+            f["types"][r.id + "a"] = r.type
+        self._changed()
+        return [f"{r.id} split into {r.id}a ({'west' if axis == 'z' else 'north'}) and {r.id}b"]
+
+    def t_remove_partition(self, room: str) -> list[str]:
+        """Take away the partition that split `room` (and the ones inside its parts)."""
+        self._at(4)
+        storey = int(room[1]) if len(room) > 1 and room[1].isdigit() else -1
+        f = self._floor(storey)
+        before = len(f["splits"])
+        f["splits"] = [s for s in f["splits"] if not s["room"].startswith(room)]
+        f["types"] = {k: v for k, v in f["types"].items() if not (k.startswith(room) and k != room)}
+        if len(f["splits"]) == before:
+            raise Refused(f"no partition splits {room}", sorted({s["room"] for s in f["splits"]}))
+        self._changed()
+        return [f"{room} is one room again"]
+
+    def t_set_room(self, room: str, type: str) -> list[str]:
+        self._at(4)
+        r = self._room(room)
+        if type not in ROOM_TYPES:
+            raise Refused(f"unknown room type {type!r}", sorted(ROOM_TYPES))
+        self._floor(r.storey)["types"][r.id] = type
+        self._changed()
+        return [f"{r.id}: {type}"]
+
+    def _add_vertical(self, kind: str, room: str, wall: str = "N", **extra) -> list[str]:
+        self._at(4)
+        r = self._room(room)
+        if wall not in SIDES4:
+            raise Refused("wall: the room's side", list(SIDES4))
+        if kind not in self.rules.verticals:
+            raise Refused(f"this ruleset has no {kind}", list(self.rules.verticals))
+        prefix = {"atrium": "AT", "ladder": "LD", "chimney": "CH"}.get(kind, "ST")
+        n = 1 + sum(1 for v in self.design["vertical"] if v["id"].startswith(prefix))
+        spec = {"id": f"{prefix}{n}", "kind": kind, "room": r.id, "wall": wall, **{k: v for k, v in extra.items() if v}}
+        self.design["vertical"].append(spec)
+        self._changed()
+        v = next(x for x in self.derived.verticals if x.id == spec["id"])
+        if v.error:
+            self.design["vertical"].pop()
+            self._changed()
+            raise Refused(v.error, self._fits(r.storey, kind, extra.get("width") or 0))
+        what = {"atrium": "an atrium", "ladder": "a ladder", "chimney": "a chimney"}.get(kind, f"a {kind} stair")
+        return [f"{spec['id']}: {what} in {r.id} against its {wall} wall" +
+                ("" if kind == "chimney" else f", storey {r.storey + 1} to {r.storey + 2}")]
+
+    def _fits(self, storey: int, kind: str, width: int = 0) -> list[str]:
+        """Where a vertical element of this kind (or another) would fit on a storey: the options to offer."""
+        d = self.derived
+        out = []
+        for k in [kind] + [x for x in ("straight", "L", "U", "spiral", "ladder") if x != kind]:
+            if k not in self.rules.verticals:
+                continue
+            for r in sorted(d.rooms.get(storey, {}).values(), key=lambda r: -r.area):
+                for wall in SIDES4:
+                    trial = clone(self.design)
+                    trial["vertical"].append({"id": "TRY", "kind": k, "room": r.id, "wall": wall,
+                                              **({"width": width} if width else {})})
+                    v = next(x for x in derive(trial, self.rules).verticals if x.id == "TRY")
+                    if not v.error:
+                        out.append(f"add_{'stairs' if k not in ('ladder', 'atrium', 'chimney') else k}"
+                                   f"(room={r.id}, wall={wall}" + (f", kind={k}" if k not in ('ladder', 'atrium', 'chimney') else "") + ")")
+                    if len(out) >= 6:
+                        return out
+        return out
+
+    def t_add_stairs(self, room: str, wall: str, kind: str = "straight", width: int = 0) -> list[str]:
+        """Stairs up from `room`'s storey to the next, against one of the room's walls: straight, L, U or
+        spiral; width 0 = as wide as the ruleset's walkers need."""
+        if kind not in ("straight", "L", "U", "spiral"):
+            raise Refused("stair kinds", ["straight", "L", "U", "spiral"])
+        return self._add_vertical(kind, room, wall, width=int(width))
+
+    def t_add_ladder(self, room: str, wall: str) -> list[str]:
+        return self._add_vertical("ladder", room, wall)
+
+    def t_add_atrium(self, room: str, r: float = 2.0) -> list[str]:
+        return self._add_vertical("atrium", room, "N", r=float(r))
+
+    def t_add_chimney(self, room: str, wall: str) -> list[str]:
+        return self._add_vertical("chimney", room, wall)
+
+    def t_remove_vertical(self, id: str) -> list[str]:
+        self._at(4)
+        before = len(self.design["vertical"])
+        self.design["vertical"] = [v for v in self.design["vertical"] if v["id"] != id]
+        if len(self.design["vertical"]) == before:
+            raise Refused(f"no {id!r}", [v["id"] for v in self.design["vertical"]])
+        self._changed()
+        return [f"removed {id}"]
+
     def t_finish(self) -> list[str]:
         self._at(9)
         from mcstructure_mcp import server as base
@@ -418,6 +589,35 @@ class Session:
             w, dpt, n = r.footprints.get(b.get("kind", "house"), (9, 7, 2))
             add(f"a box {w} x {dpt}, {n} storeys of {r.storey_height}, front S", "set_massing", shape="box",
                 width=w, depth=dpt, storeys=n, storey_height=r.storey_height, front="S")
+        elif self.stage == 4:
+            d = self.derived
+            floors = self.design.get("floors") or {}
+            plan = _programme(b.get("programme") or r.programmes.get(b.get("kind", "house"), ["living"]), len(d.storeys))
+            for st in d.storeys:
+                if str(st.index) not in floors and f"rooms{st.index}" not in pins:
+                    add(f"storey {st.index + 1}: {', '.join(plan[st.index])}", "set_rooms", storey=st.index,
+                        rooms=plan[st.index])
+            if not out:
+                for i in range(len(d.storeys) - 1):
+                    ways = [v for v in d.verticals if v.storey == i and not v.error and v.kind != "chimney"]
+                    if any(all(usable(v.kind, getattr(v, "width", 1), w) for w in r.walkers) for v in ways):
+                        continue
+                    for opt in self._fits(i, "straight"):
+                        kind = "straight"
+                        args = dict(kv.split("=") for kv in opt[opt.index("(") + 1:-1].split(", "))
+                        tool = opt[:opt.index("(")]
+                        k = args.pop("kind", None)
+                        if tool == "add_stairs":
+                            kind = k or "straight"
+                            if not all(usable(kind, stair_width(r), w) for w in r.walkers):
+                                continue
+                            add(f"a {kind} stair in {args['room']} against its {args['wall']} wall", "add_stairs",
+                                room=args["room"], wall=args["wall"], kind=kind)
+                        elif tool == "add_ladder" and all(usable("ladder", 1, w) for w in r.walkers):
+                            add(f"a ladder in {args['room']}", "add_ladder", room=args["room"], wall=args["wall"])
+                        else:
+                            continue
+                        break
         elif self.stage == 3:
             st = self.design["structure"]
             if not st.get("system") and "supports" not in pins:
@@ -456,3 +656,20 @@ class Session:
         for entry in log:
             s.call(entry["tool"], entry["args"], by=entry.get("by", "ai") if entry["tool"] not in UI_TOOLS else "person")
         return s
+
+
+ROOM_TYPES = set(ROOMS) | set(ROOM_MIN) - {"none"}
+GROUND = ("living", "kitchen", "dining", "shop", "workshop", "tavern", "bakery", "hall", "barn", "stable")
+
+
+def _programme(rooms: list[str], storeys: int) -> list[list[str]]:
+    """Share a building's rooms out over its storeys: the public rooms below, the private ones above, at
+    least one room each."""
+    ground = [r for r in rooms if r in GROUND] or rooms[:1]
+    rest = [r for r in rooms if r not in ground]
+    out = [ground] + [[] for _ in range(storeys - 1)]
+    for k, r in enumerate(rest):
+        out[1 + k % max(1, storeys - 1) if storeys > 1 else 0].append(r)
+    for i in range(1, storeys):
+        out[i] = out[i] or ["bedroom" if i == 1 else "storage"]
+    return out

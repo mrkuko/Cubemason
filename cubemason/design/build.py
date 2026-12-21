@@ -47,7 +47,8 @@ def _front_path(c: Canvas, d: Derived, block: str) -> None:
         c.put(x, 0, z, block)
 
 
-def build(design: dict, d: Derived, minecraft_version: str = "26.3") -> Structure:
+def build(design: dict, d: Derived, minecraft_version: str = "26.3", partitions: bool = True) -> Structure:
+    """partitions: draw the walls between rooms (off for checking reach before doors exist)."""
     st = get_style((design.get("brief") or {}).get("style") or "spruce")
     seed = int(design.get("seed", 0))
     s = Structure((d.plot[0], d.top_y + 4, d.plot[1]), DATA_VERSIONS[minecraft_version])
@@ -92,6 +93,10 @@ def build(design: dict, d: Derived, minecraft_version: str = "26.3") -> Structur
                 for x, z in seg.cells:
                     parts.window(c, x, y + 1, z, SIDE_WORD[seg.side], st, height=rows, shutters=False, sill=False)
         parts.cell_ring(c, sto.cells, y + h, st)
+        if partitions:
+            for x, z in d.partitions.get(i, ()):
+                for yy in range(y + 1, y + h):
+                    c.put(x, yy, z, st.gable)
     # beams under set-back walls, brackets under overhangs
     for i, cells in d.beams.items():
         y = d.storeys[i].y - 1
@@ -117,6 +122,14 @@ def build(design: dict, d: Derived, minecraft_version: str = "26.3") -> Structur
         parts.hipped(c, tx1, tz1, tx2, tz2, plate, st)
     else:
         parts.lean_to(c, tx1, tz1, tx2, tz2, plate, SIDE_WORD.get(d.roof.get("slope", "S"), "south"), st)
+    # stairs, ladders, atria and chimneys: their holes first, then their blocks (through the roof too)
+    for v in d.verticals:
+        if v.error:
+            continue
+        for x, y, z in v.holes:
+            c.put(x, y, z, "air")
+        for x, y, z, b in v.blocks:
+            c.put(x, y, z, b)
     return s
 
 

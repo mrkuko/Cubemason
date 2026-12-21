@@ -166,6 +166,60 @@ def design_set_roof(shape: Roof, ridge: Literal["x", "z"] | None = None, slope: 
     return _do("set_roof", shape=shape, ridge=ridge or "", slope=slope or "")
 
 
+RoomType = Literal[tuple(sorted({"living", "kitchen", "bedroom", "storage", "workshop", "shop", "library",
+                                  "dining", "tavern", "bakery", "barn", "stable", "hall"}))]  # type: ignore[valid-type]
+
+
+def design_set_rooms(storey: int, rooms: list[RoomType]) -> str:
+    """Stage 4. Split a storey (0 = the ground storey) into rooms of these types; the program draws the
+    partitions, the larger rooms first. Returns the room ids (R0a, R0b…)."""
+    return _do("set_rooms", storey=storey, rooms=list(rooms))
+
+
+def design_add_partition(room: str, axis: Literal["x", "z"], at: float = 0.5) -> str:
+    """Stage 4. Split a room with a wall: axis z runs north-south (giving <room>a west, <room>b east), x runs
+    east-west (a north, b south); at 0..1 across the room."""
+    return _do("add_partition", room=room, axis=axis, at=at)
+
+
+def design_remove_partition(room: str) -> str:
+    """Stage 4. Make a split room (e.g. R0, whose parts are R0a and R0b) one room again."""
+    return _do("remove_partition", room=room)
+
+
+def design_set_room(room: str, type: RoomType) -> str:
+    """Stage 4. What a room is for."""
+    return _do("set_room", room=room, type=type)
+
+
+def design_add_stairs(room: str, wall: Side, kind: Literal["straight", "L", "U", "spiral"] = "straight",
+                      width: int = 0) -> str:
+    """Stage 4. Stairs from this room's storey up to the next, against one of the room's walls: straight
+    (needs the most length), L, U (compact) or spiral (3 x 3). The program places it, cuts the floor above and
+    keeps the landings clear; if it does not fit, the answer lists where it would."""
+    return _do("add_stairs", room=room, wall=wall, kind=kind, width=width)
+
+
+def design_add_ladder(room: str, wall: Side) -> str:
+    """Stage 4. A ladder against a wall of the room, up to the storey above (for walkers that climb)."""
+    return _do("add_ladder", room=room, wall=wall)
+
+
+def design_add_atrium(room: str, r: float = 2.0) -> str:
+    """Stage 4. A round opening in the floor above the room (a way up only for walkers that fly)."""
+    return _do("add_atrium", room=room, r=r)
+
+
+def design_add_chimney(room: str, wall: Side) -> str:
+    """Stage 4. A fireplace against a wall of the room, its flue up through every floor and the roof."""
+    return _do("add_chimney", room=room, wall=wall)
+
+
+def design_remove_vertical(id: str) -> str:
+    """Stage 4. Remove a stair, ladder, atrium or chimney by its id (ST1, LD1, AT1, CH1)."""
+    return _do("remove_vertical", id=id)
+
+
 def design_finish() -> str:
     """The last stage: build it as the open structure (then render or save it)."""
     return _do("finish")
@@ -196,5 +250,7 @@ def design_render(view: Literal["se", "sw", "nw", "ne"] = "se"):
 
 TOOLS = [design_start, design_status, design_suggest, design_accept_suggestion, design_next_stage, design_back_to,
          design_set_brief, design_set_massing, design_set_setback, design_set_supports, design_set_wall,
-         design_add_pier, design_set_roof, design_finish, design_plan, design_render]
+         design_add_pier, design_set_roof, design_set_rooms, design_add_partition, design_remove_partition,
+         design_set_room, design_add_stairs, design_add_ladder, design_add_atrium, design_add_chimney,
+         design_remove_vertical, design_finish, design_plan, design_render]
 MUTATING = {f.__name__ for f in TOOLS} - {"design_status", "design_suggest", "design_plan", "design_render"}

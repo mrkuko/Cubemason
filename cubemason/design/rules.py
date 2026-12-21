@@ -63,6 +63,7 @@ class Ruleset:
     front_yard: int = 4                          # room in front of the front, for the path
     margin: int = 2                              # room on the other sides
     walkers: tuple[Walker, ...] = (PLAYER,)
+    verticals: tuple[str, ...] = ("straight", "L", "U", "spiral", "ladder", "atrium", "chimney")
     programmes: dict[str, list[str]] = field(default_factory=lambda: {
         "house": ["living", "kitchen", "bedroom"], "cottage": ["living", "bedroom"],
         "workshop": ["workshop", "storage"], "shop": ["shop", "storage", "bedroom"],

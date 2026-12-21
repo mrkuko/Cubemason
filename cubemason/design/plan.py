@@ -68,6 +68,26 @@ def svg(d: Derived, storey: int | None = None, title: str = "") -> str:
             r = .45 if kind == "corner" else .35
             out.append(f'<rect x="{x + .5 - r}" y="{z + .5 - r}" width="{2 * r}" height="{2 * r}" fill="#0b2a55" '
                        f'stroke="{INK}" stroke-width=".06"/>')
+        if storey is not None:                    # a storey's plan: its rooms, partitions and vertical elements
+            for x, z in d.partitions.get(st.index, ()):
+                out.append(f'<rect x="{x + .15}" y="{z + .15}" width=".7" height=".7" fill="{INK}" fill-opacity=".8"/>')
+            for r in d.rooms.get(st.index, {}).values():
+                mx_ = sum(x for x, _ in r.cells) / len(r.cells) + .5
+                mz_ = sum(z for _, z in r.cells) / len(r.cells) + .5
+                out.append(_text(mx_, mz_ - .4, r.id, .6))
+                out.append(_text(mx_, mz_ + .4, r.type if r.type != "none" else "(no type)", .45, DIM))
+            for v in d.verticals:
+                if v.error:
+                    continue
+                if v.storey == st.index or (v.kind != "chimney" and v.storey + 1 == st.index):
+                    cells = {(x, z) for x, _, z, _ in v.blocks} | {(x, z) for x, _, z in v.holes if v.kind == "atrium"}
+                    arriving = v.storey != st.index
+                    col = "#ffb4a8" if v.kind == "chimney" else HOT
+                    out.append(f'<path d="{_cells_path(cells)}" fill="{col}" fill-opacity="{.25 if arriving else .55}" '
+                               f'stroke="{col}" stroke-width=".05"/>')
+                    xs, zs = [x for x, _ in cells], [z for _, z in cells]
+                    label = v.id + ("" if v.kind == "chimney" else (" ↓" if arriving else " ↑"))
+                    out.append(_text((min(xs) + max(xs) + 1) / 2, (min(zs) + max(zs) + 1) / 2, label, .5, col))
         for x, z in d.beams.get(st.index, []):
             out.append(f'<rect x="{x + .3}" y="{z + .3}" width=".4" height=".4" fill="none" stroke="{HOT}" '
                        f'stroke-width=".06" stroke-dasharray=".1 .08"/>')
